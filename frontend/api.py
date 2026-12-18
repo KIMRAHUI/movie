@@ -216,6 +216,9 @@ class CineMoodApi:
         payload = {"movie_id": movie_id, "content": content}
         return cast(Review, self._request("POST", f"{API_PREFIX}/reviews", json=payload))
 
+    def delete_review(self, review_id: int) -> None:
+        self._request("DELETE", f"{API_PREFIX}/reviews/{review_id}")
+
     def list_reviews(self, limit: int = 10, movie_id: int | None = None) -> list[Review]:
         params: dict[str, int] = {"limit": limit}
         if movie_id is not None:
