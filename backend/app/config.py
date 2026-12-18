@@ -14,8 +14,16 @@ class Settings(BaseSettings):
     database_url: str = f"sqlite:///{BACKEND_DIR / 'cinemood.db'}"
     log_level: str = "INFO"
     tmdb_api_key: str | None = None  # .env의 TMDB_API_KEY를 자동으로 읽음
-    sentiment_cache_size: int = 2048  # 감성 결과 LRU 캐시 크기
+    sentiment_cache_size: int = 2048
     seed_demo_data: bool = True  # DB가 비어 있으면 데모 영화·리뷰를 넣는다
+    guard_enabled: bool = True  # 요청 폭주 방어(속도 제한·중복 차단·추론 제한) 켜기
+    rate_limit_read_burst: float = 60
+    rate_limit_read_per_second: float = 20
+    rate_limit_write_burst: float = 10
+    rate_limit_write_per_second: float = 1
+    duplicate_review_window_seconds: float = 60
+    max_concurrent_inference: int = 4
+    inference_wait_seconds: float = 2.0
     sentiment_model_dir: Path = BACKEND_DIR / "models" / "koelectra-nsmc"
 
 

@@ -4,6 +4,7 @@ from typing import Annotated
 
 from fastapi import Depends, HTTPException, Request, status
 
+from backend.app.services.guard import DuplicateGuard
 from backend.app.services.sentiment import CachedSentimentAnalyzer
 from backend.app.services.tmdb import MovieCatalog
 
@@ -28,3 +29,12 @@ def get_catalog(request: Request) -> MovieCatalog:
 
 
 CatalogDep = Annotated[MovieCatalog, Depends(get_catalog)]
+
+
+def get_duplicate_guard(request: Request) -> DuplicateGuard | None:
+    """중복 리뷰 차단기. 방어를 끈 환경(테스트 등)에서는 None."""
+    guard: DuplicateGuard | None = request.app.state.duplicates
+    return guard
+
+
+DuplicateGuardDep = Annotated[DuplicateGuard | None, Depends(get_duplicate_guard)]

@@ -12,7 +12,7 @@ def test_health_returns_ok() -> None:
     response = client.get("/health")
 
     assert response.status_code == 200
-    assert response.json() == {"status": "ok"}
+    assert response.json() == {"status": "ok", "model_version": None}  # 모델은 시작 때 로드됨
 
 
 def test_request_is_logged(caplog: pytest.LogCaptureFixture) -> None:

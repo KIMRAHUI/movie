@@ -3,6 +3,7 @@
 - SentimentAnalyzer: 감성 분석기가 지켜야 할 인터페이스(Protocol).
 - KeywordSentimentAnalyzer: 모델 없이 동작하는 키워드 기준선 (모델 파일이 없을 때의 대비책).
 - OnnxSentimentAnalyzer: KoELECTRA를 ONNX int8로 변환한 모델로 긍정 확률을 계산한다.
+- LimitedSentimentAnalyzer: 동시에 돌리는 추론 개수를 제한한다 (요청 폭주 방어).
 - CachedSentimentAnalyzer: 같은 문장은 다시 추론하지 않도록 LRU 캐시로 감싼다.
 """
 
@@ -17,6 +18,7 @@ from cachetools import LRUCache
 from tokenizers import Tokenizer
 
 from backend.app.models import SentimentLabel, SentimentResult
+from backend.app.services.guard import InferenceLimiter
 
 logger = logging.getLogger(__name__)
 
@@ -123,6 +125,19 @@ class OnnxSentimentAnalyzer:
         return to_result(float(softmax(logits)[POSITIVE_INDEX]), self.model_version)
 
 
+class LimitedSentimentAnalyzer:
+    """추론 동시 실행 수를 제한한다. 캐시 안쪽에 두므로 캐시에 걸린 요청은 자리를 쓰지 않는다."""
+
+    def __init__(self, inner: SentimentAnalyzer, limiter: InferenceLimiter) -> None:
+        self.inner = inner
+        self.model_version = inner.model_version
+        self._limiter = limiter
+
+    def predict(self, text: str) -> SentimentResult:
+        with self._limiter.slot():
+            return self.inner.predict(text)
+
+
 class CachedSentimentAnalyzer:
     """같은 문장 재추론을 막는 LRU 캐시.
 
@@ -162,7 +177,9 @@ class CachedSentimentAnalyzer:
         }
 
 
-def load_sentiment_analyzer(cache_size: int, model_dir: Path) -> CachedSentimentAnalyzer:
+def load_sentiment_analyzer(
+    cache_size: int, model_dir: Path, limiter: InferenceLimiter | None = None
+) -> CachedSentimentAnalyzer:
     """서버 시작 시 1회 호출. 모델 파일이 있으면 ONNX, 없으면 키워드 기준선으로 대신한다."""
     analyzer: SentimentAnalyzer
     if (model_dir / MODEL_FILE).exists() and (model_dir / TOKENIZER_FILE).exists():
@@ -171,4 +188,6 @@ def load_sentiment_analyzer(cache_size: int, model_dir: Path) -> CachedSentiment
     else:
         analyzer = KeywordSentimentAnalyzer()
         logger.warning("모델 파일이 없어 키워드 기준선을 사용합니다: %s", model_dir)
+    if limiter is not None:
+        analyzer = LimitedSentimentAnalyzer(analyzer, limiter)
     return CachedSentimentAnalyzer(analyzer, maxsize=cache_size)

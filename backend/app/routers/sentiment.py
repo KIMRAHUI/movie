@@ -15,6 +15,10 @@ router = APIRouter(tags=["sentiment"])
     response_model=SentimentResult,
     summary="텍스트 감성분석 (저장 안 함)",
     description="리뷰를 저장하지 않고 감성만 분석합니다. 모델 동작 확인·시연용입니다.",
+    responses={
+        429: {"description": "요청이 너무 많음 (Retry-After 헤더 참고)"},
+        503: {"description": "감성분석 모델이 바쁨 (Retry-After 헤더 참고)"},
+    },
 )
 def analyze(payload: SentimentRequest, sentiment: SentimentDep) -> SentimentResult:
     return sentiment.predict(payload.text)
