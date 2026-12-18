@@ -1,4 +1,4 @@
-"""리뷰 API: 등록(감성분석 자동 실행), 전체·영화별 조회, 단건 조회, 삭제."""
+"""리뷰 API: 등록(감성분석 자동 실행), 전체·영화별 조회, 단건 조회, 수정(감성 재분석), 삭제."""
 
 import logging
 from typing import Annotated, Any, Literal
@@ -15,6 +15,7 @@ from backend.app.models import (
     ReviewComment,
     ReviewCreate,
     ReviewRead,
+    ReviewUpdate,
     SentimentResult,
 )
 from backend.app.services.sentiment import normalize_text
@@ -172,6 +173,48 @@ def get_review(review_id: int, session: SessionDep) -> ReviewRead:
     review = session.get(Review, review_id)
     if review is None:
         raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="리뷰를 찾을 수 없습니다")
+    return to_review_read(
+        review, review.movie.title if review.movie else None, count_comments(session, review_id)
+    )
+
+
+@router.patch(
+    "/{review_id}",
+    response_model=ReviewRead,
+    summary="내 리뷰 수정 (감성분석 다시 실행)",
+    description="내가 쓴 리뷰의 내용을 바꿉니다. 바뀐 내용으로 감성분석을 다시 실행해 "
+    "감성 결과와 점수도 함께 갱신하므로 영화 평점도 그에 맞게 바뀝니다.",
+    responses={
+        401: {"description": "로그인 필요"},
+        403: {"description": "다른 사람이 쓴 리뷰"},
+        404: {"description": "리뷰 없음"},
+        503: {"description": "감성분석 모델이 바쁨 (Retry-After 헤더 참고)"},
+    },
+)
+def update_review(
+    review_id: int,
+    payload: ReviewUpdate,
+    session: SessionDep,
+    sentiment: SentimentDep,
+    user: CurrentUserDep,
+) -> ReviewRead:
+    review = session.get(Review, review_id)
+    if review is None:
+        raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="리뷰를 찾을 수 없습니다")
+    if review.author_name != user.nickname:
+        raise HTTPException(
+            status_code=status.HTTP_403_FORBIDDEN, detail="내가 쓴 리뷰만 수정할 수 있습니다"
+        )
+    result = sentiment.predict(payload.content)
+    review.content = payload.content
+    review.sentiment_label = result.label
+    review.positive_prob = result.positive_prob
+    review.sentiment_score = result.score
+    review.model_version = result.model_version
+    session.add(review)
+    session.commit()
+    session.refresh(review)
+    logger.info("리뷰 수정: id=%s label=%s score=%.1f", review_id, result.label, result.score)
     return to_review_read(
         review, review.movie.title if review.movie else None, count_comments(session, review_id)
     )

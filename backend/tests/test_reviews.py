@@ -106,6 +106,45 @@ def test_other_users_review_cannot_be_deleted(client: TestClient, movie_id: int)
     assert client.get(f"{REVIEWS}/{review['id']}").status_code == 200
 
 
+def test_update_review_reruns_sentiment(client: TestClient, movie_id: int) -> None:
+    review = post_review(client, movie_id, "시간이 아까웠어요")
+    assert review["sentiment"]["label"] == "negative"
+
+    response = client.patch(
+        f"{REVIEWS}/{review['id']}", json={"content": "다시 보니 정말   좋았어요"}
+    )
+
+    assert response.status_code == 200
+    body = response.json()
+    assert body["content"] == "다시 보니 정말 좋았어요"  # 공백 정리
+    assert body["sentiment"]["label"] == "positive"
+    assert body["sentiment"]["score"] == 9.0
+    assert body["created_at"] == review["created_at"]  # 작성 시각은 그대로
+    assert client.get(f"{MOVIES}/{movie_id}/rating").json()["rating"] == 9.0  # 평점도 따라 바뀜
+
+
+def test_other_users_review_cannot_be_updated(client: TestClient, movie_id: int) -> None:
+    review = post_review(client, movie_id, "좋은 영화였어요")
+    other = auth_headers(client, "남계정")
+
+    response = client.patch(
+        f"{REVIEWS}/{review['id']}", json={"content": "남이 고친 내용입니다"}, headers=other
+    )
+
+    assert response.status_code == 403
+    assert client.get(f"{REVIEWS}/{review['id']}").json()["content"] == "좋은 영화였어요"
+
+
+def test_update_review_validation(client: TestClient, movie_id: int) -> None:
+    review = post_review(client, movie_id, "좋은 영화였어요")
+
+    too_short = client.patch(f"{REVIEWS}/{review['id']}", json={"content": "짧음"})
+    missing = client.patch(f"{REVIEWS}/999", json={"content": "없는 리뷰를 고칩니다"})
+
+    assert too_short.status_code == 422
+    assert missing.status_code == 404
+
+
 def test_deleting_movie_deletes_its_reviews(client: TestClient, movie_id: int) -> None:
     review = post_review(client, movie_id, "좋은 영화였어요")
 

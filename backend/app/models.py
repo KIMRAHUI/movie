@@ -261,6 +261,17 @@ class ReviewCreate(SQLModel):
         return " ".join(value.split())
 
 
+class ReviewUpdate(SQLModel):
+    """리뷰 수정 요청. 내용만 바꿀 수 있고, 저장 전에 감성분석을 다시 한다."""
+
+    content: str = Field(min_length=5, max_length=1000)
+
+    @field_validator("content")
+    @classmethod
+    def _normalize_spaces(cls, value: str) -> str:
+        return " ".join(value.split())
+
+
 class ReviewRead(SQLModel):
     id: int
     comment_count: int = Field(default=0, description="삭제되지 않은 댓글·대댓글 수")

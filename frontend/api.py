@@ -216,6 +216,12 @@ class CineMoodApi:
         payload = {"movie_id": movie_id, "content": content}
         return cast(Review, self._request("POST", f"{API_PREFIX}/reviews", json=payload))
 
+    def update_review(self, review_id: int, content: str) -> Review:
+        payload = {"content": content}
+        return cast(
+            Review, self._request("PATCH", f"{API_PREFIX}/reviews/{review_id}", json=payload)
+        )
+
     def delete_review(self, review_id: int) -> None:
         self._request("DELETE", f"{API_PREFIX}/reviews/{review_id}")
 
