@@ -306,6 +306,31 @@ def render_new_comment_form(review_id: int) -> None:
             submit_comment(review_id, content, None)
 
 
+def delete_review(review_id: int) -> None:
+    if run_action("리뷰 삭제", lambda: get_api().delete_review(review_id)):
+        st.session_state.pop(open_key(review_id), None)
+        st.toast("리뷰를 삭제했어요.", icon=":material/delete:")
+        close_popovers()
+        st.rerun()
+
+
+def render_review_delete(review: Review) -> None:
+    """내가 쓴 리뷰에만 나오는 삭제 버튼. 댓글도 함께 지워지므로 한 번 더 확인한다."""
+    user = auth.current_user()
+    if user is None or review["author_name"] != user["nickname"]:
+        return
+    with st.popover(
+        "삭제",
+        icon=":material/delete:",
+        type="tertiary",
+        key=popover_key("review_del_pop", review["id"]),
+    ):
+        st.caption("이 리뷰를 삭제할까요? 달린 댓글도 함께 삭제돼요.")
+        confirmed = st.button("삭제하기", key=f"review_del_{review['id']}", type="primary")
+    if confirmed:
+        delete_review(review["id"])
+
+
 def render_comments(review: Review) -> None:
     """리뷰 맨 아래 줄: [댓글 N개] [댓글 쓰기]. 댓글 N개를 누르면 목록이 펼쳐진다."""
     try:
@@ -325,6 +350,7 @@ def render_comments(review: Review) -> None:
             args=(review["id"],),
         )
         render_new_comment_form(review["id"])
+        render_review_delete(review)
     if is_open and comments:
         key = more_key("comments", review["id"])
         for comment in comments[: visible_count(key, COMMENTS_PAGE, len(comments))]:
@@ -343,7 +369,6 @@ def render_review(review: Review) -> None:
 
 SORT_KEY = "review_sort"
 RESET_FLAG = "review_list_reset"  # 리뷰를 쓴 뒤 다음 실행에서 최신순 첫 페이지로 돌린다
-FLASH_KEY = "detail_review_flash"  # 리뷰를 등록한 직후 다음 화면에서 한 번 보여 줄 감성분석 결과
 
 
 POSTER_WIDTH = 320
@@ -438,9 +463,6 @@ def render_info(movie: Movie) -> None:
 
 def render_review_form(movie: Movie) -> None:
     """이 영화에 바로 리뷰를 쓴다(로그인 필요). 등록하면 감성분석이 실행되고 결과를 보여 준다."""
-    flash: Review | None = st.session_state.pop(FLASH_KEY, None)
-    if flash is not None:
-        reviews.show_sentiment_result(flash)
     user = auth.current_user()
     if user is None:
         auth.login_notice("리뷰는 로그인한 사람만 쓸 수 있어요.")
@@ -457,11 +479,10 @@ def render_review_form(movie: Movie) -> None:
         st.error(f"리뷰는 {reviews.MIN_CONTENT_LENGTH}자 이상 써 주세요.")
         return
     try:
-        created = get_api().create_review(movie["id"], content.strip())
+        get_api().create_review(movie["id"], content.strip())
     except ApiError as exc:
         st.error(auth.error_text(exc))
         return
-    st.session_state[FLASH_KEY] = created
     st.session_state[RESET_FLAG] = True
     st.rerun()
 

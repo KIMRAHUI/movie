@@ -60,8 +60,8 @@ def test_comment_and_reply_are_shown_nested_and_replies_have_no_reply_button(
     assert "저도 봤어요" in texts
     assert "저도요" in texts
     # 둘 다 내가 쓴 댓글이라 '수정'은 둘 다 있지만 '답글'은 최상위 댓글에만 하나 있다.
-    # '댓글 쓰기'는 리뷰 줄에 하나 있다.
-    assert popover_labels(app) == ["답글", "댓글 쓰기", "수정", "수정"]
+    # '댓글 쓰기'와 (내가 쓴 리뷰의) '삭제'는 리뷰 줄에 하나씩 있다.
+    assert popover_labels(app) == ["답글", "댓글 쓰기", "삭제", "수정", "수정"]
 
 
 def test_only_my_comments_have_edit_and_delete(api: CineMoodApi, make_api: ApiFactory) -> None:
@@ -75,7 +75,7 @@ def test_only_my_comments_have_edit_and_delete(api: CineMoodApi, make_api: ApiFa
     delete_keys = [b.key for b in app.button if b.key and b.key.startswith("del_")]
     assert delete_keys == [f"del_{mine['id']}"]
     assert f"del_{theirs['id']}" not in delete_keys
-    assert popover_labels(app) == ["답글", "답글", "댓글 쓰기", "수정", "신고"]
+    assert popover_labels(app) == ["답글", "답글", "댓글 쓰기", "삭제", "수정", "신고"]
 
 
 def test_delete_button_removes_my_comment(api: CineMoodApi) -> None:
@@ -120,7 +120,7 @@ def test_deleted_parent_shows_placeholder_and_keeps_replies(
     assert "남긴 답글" in [md.value for md in app.markdown]
 
 
-def test_review_form_on_detail_page_posts_to_this_movie_and_shows_sentiment(
+def test_review_form_on_detail_page_posts_to_this_movie(
     api: CineMoodApi,
 ) -> None:
     movie_id, _ = setup_review(api)
@@ -133,7 +133,7 @@ def test_review_form_on_detail_page_posts_to_this_movie_and_shows_sentiment(
     assert not app.exception
     reviews = api.list_reviews(movie_id=movie_id)
     assert [r["author_name"] for r in reviews] == ["테스터", "테스터"]
-    assert any("감성분석이 끝났어요" in success.value for success in app.success)
+    assert not app.success  # 결과는 리뷰 줄에 표시되므로 별도 안내 박스는 없다
     assert [s.value for s in app.subheader] == ["기생충", "리뷰 2개", "리뷰 쓰기"]
 
 
@@ -406,3 +406,33 @@ def test_comment_removed_by_reports_shows_notice_text_and_keeps_reply(
     assert not app.exception
     assert "신고로 삭제된 댓글입니다" in [c.value for c in app.caption]
     assert "남은 답글" in [md.value for md in app.markdown]
+
+
+def test_only_my_review_has_delete_button_and_it_removes_the_review(
+    api: CineMoodApi, make_api: ApiFactory
+) -> None:
+    movie_id, review_id = setup_review(api)
+    other = make_api("남계정")
+    other_review = other.create_review(movie_id, "남이 쓴 리뷰예요 정말 좋아요")
+
+    app = open_detail(api, movie_id)
+
+    delete_keys = [b.key for b in app.button if str(b.key).startswith("review_del_")]
+    assert delete_keys == [f"review_del_{review_id}"]  # 남의 리뷰에는 삭제 버튼이 없다
+    assert f"review_del_{other_review['id']}" not in delete_keys
+
+    next(b for b in app.button if b.key == f"review_del_{review_id}").click()
+    app.run()
+
+    assert not app.exception
+    assert [r["id"] for r in api.list_reviews(movie_id=movie_id)] == [other_review["id"]]
+
+
+def test_anonymous_visitor_has_no_review_delete_button(
+    api: CineMoodApi, anonymous_api: CineMoodApi
+) -> None:
+    movie_id, _ = setup_review(api)
+
+    app = open_detail(anonymous_api, movie_id)
+
+    assert "삭제" not in popover_labels(app)
