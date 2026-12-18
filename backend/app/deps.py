@@ -2,7 +2,7 @@
 
 from typing import Annotated
 
-from fastapi import Depends, HTTPException, Request, status
+from fastapi import Depends, Header, HTTPException, Request, status
 
 from backend.app.services.guard import DuplicateGuard
 from backend.app.services.sentiment import CachedSentimentAnalyzer
@@ -38,3 +38,21 @@ def get_duplicate_guard(request: Request) -> DuplicateGuard | None:
 
 
 DuplicateGuardDep = Annotated[DuplicateGuard | None, Depends(get_duplicate_guard)]
+
+
+def get_client_id(x_client_id: Annotated[str | None, Header()] = None) -> str | None:
+    """요청한 사용자 식별자. 댓글을 누가 썼는지 가리는 데 쓴다 (없으면 None)."""
+    return x_client_id[:64] if x_client_id else None
+
+
+ClientIdDep = Annotated[str | None, Depends(get_client_id)]
+
+
+def require_client_id(client_id: ClientIdDep) -> str:
+    """쓰기 요청은 사용자를 알아야 한다. 헤더가 없으면 400."""
+    if client_id is None:
+        raise HTTPException(status.HTTP_400_BAD_REQUEST, detail="X-Client-Id 헤더가 필요합니다")
+    return client_id
+
+
+OwnerDep = Annotated[str, Depends(require_client_id)]

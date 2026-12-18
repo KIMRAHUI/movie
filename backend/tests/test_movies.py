@@ -81,3 +81,35 @@ def test_delete_movie(client: TestClient) -> None:
     assert response.status_code == 204
     assert client.get(f"{MOVIES}/{created['id']}").status_code == 404
     assert client.delete(f"{MOVIES}/{created['id']}").status_code == 404
+
+
+def test_list_movies_sorted_by_popularity(client: TestClient) -> None:
+    quiet = client.post(MOVIES, json=movie_payload(title="조용한 영화")).json()["id"]
+    busy = client.post(MOVIES, json=movie_payload(title="인기 영화", release_date="2020-01-01"))
+    busy_id = busy.json()["id"]
+    for number in range(3):
+        client.post(
+            "/api/v1/reviews",
+            json={"movie_id": busy_id, "author_name": "민수", "content": f"{number}번째 좋았어요"},
+        )
+    client.post(
+        "/api/v1/reviews",
+        json={"movie_id": quiet, "author_name": "민수", "content": "딱 한 번 본 영화예요"},
+    )
+
+    titles = [movie["title"] for movie in client.get(MOVIES, params={"sort": "popular"}).json()]
+
+    assert titles == ["인기 영화", "조용한 영화"]
+
+
+def test_popular_sort_puts_unreviewed_movies_last_and_respects_limit(client: TestClient) -> None:
+    client.post(MOVIES, json=movie_payload(title="리뷰 없음"))
+    reviewed = client.post(MOVIES, json=movie_payload(title="리뷰 있음", release_date="2020-01-01"))
+    client.post(
+        "/api/v1/reviews",
+        json={"movie_id": reviewed.json()["id"], "author_name": "민수", "content": "정말 좋았어요"},
+    )
+
+    body = client.get(MOVIES, params={"sort": "popular", "limit": 1}).json()
+
+    assert [movie["title"] for movie in body] == ["리뷰 있음"]

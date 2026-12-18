@@ -1,14 +1,22 @@
-"""리뷰 API: 등록(감성분석 자동 실행), 전체 조회, 단건 조회, 삭제."""
+"""리뷰 API: 등록(감성분석 자동 실행), 전체·영화별 조회, 단건 조회, 삭제."""
 
 import logging
-from typing import Annotated
+from typing import Annotated, Any, Literal
 
-from fastapi import APIRouter, HTTPException, Query, status
-from sqlmodel import col, select
+from fastapi import APIRouter, HTTPException, Query, Response, status
+from sqlalchemy import func
+from sqlmodel import Session, col, select
 
 from backend.app.db import SessionDep
 from backend.app.deps import DuplicateGuardDep, SentimentDep
-from backend.app.models import Movie, Review, ReviewCreate, ReviewRead, SentimentResult
+from backend.app.models import (
+    Movie,
+    Review,
+    ReviewComment,
+    ReviewCreate,
+    ReviewRead,
+    SentimentResult,
+)
 from backend.app.services.sentiment import normalize_text
 
 logger = logging.getLogger(__name__)
@@ -16,11 +24,12 @@ logger = logging.getLogger(__name__)
 router = APIRouter(prefix="/reviews", tags=["reviews"])
 
 
-def to_review_read(review: Review, movie_title: str | None) -> ReviewRead:
+def to_review_read(review: Review, movie_title: str | None, comment_count: int = 0) -> ReviewRead:
     """테이블 모델 → 응답 모델 변환 (감성 결과를 sentiment 객체로 묶는다)."""
     assert review.id is not None
     return ReviewRead(
         id=review.id,
+        comment_count=comment_count,
         movie_id=review.movie_id,
         movie_title=movie_title,
         author_name=review.author_name,
@@ -95,25 +104,59 @@ def create_review(
     return to_review_read(review, movie.title)
 
 
+def comment_count_subquery() -> Any:
+    """리뷰별 (삭제되지 않은) 댓글 수. 리뷰 목록에 붙이거나 '댓글순' 정렬에 쓴다."""
+    return (
+        select(ReviewComment.review_id, func.count().label("comment_count"))
+        .where(col(ReviewComment.is_deleted).is_(False))
+        .group_by(col(ReviewComment.review_id))
+        .subquery()
+    )
+
+
+def count_comments(session: Session, review_id: int) -> int:
+    return session.exec(
+        select(func.count())
+        .select_from(ReviewComment)
+        .where(ReviewComment.review_id == review_id, col(ReviewComment.is_deleted).is_(False))
+    ).one()
+
+
 @router.get(
     "",
     response_model=list[ReviewRead],
-    summary="전체 리뷰 조회 (최신순)",
-    description="최근 등록된 리뷰부터 돌려줍니다. 기본 10개 (미션: 최근 리뷰 10개 표시).",
+    summary="리뷰 조회 (최신순·댓글순, 페이지)",
+    description="기본은 최근 등록된 리뷰부터 10개입니다 (미션: 최근 리뷰 10개 표시). "
+    "movie_id로 한 영화의 리뷰만, sort=comments로 댓글 많은 순으로 볼 수 있고 "
+    "skip·limit으로 페이지를 넘깁니다. 조건에 맞는 전체 개수는 X-Total-Count 헤더에 담깁니다.",
 )
 def list_reviews(
     session: SessionDep,
+    response: Response,
     skip: Annotated[int, Query(ge=0)] = 0,
     limit: Annotated[int, Query(ge=1, le=100)] = 10,
+    movie_id: Annotated[int | None, Query(description="이 영화의 리뷰만")] = None,
+    sort: Annotated[
+        Literal["latest", "comments"], Query(description="latest=최신순, comments=댓글 많은 순")
+    ] = "latest",
 ) -> list[ReviewRead]:
-    rows = session.exec(
-        select(Review, Movie.title)
+    counts = comment_count_subquery()
+    comment_count = func.coalesce(counts.c.comment_count, 0)
+    statement = (
+        select(Review, Movie.title, comment_count)
         .join(Movie)
-        .order_by(col(Review.created_at).desc(), col(Review.id).desc())
-        .offset(skip)
-        .limit(limit)
-    ).all()
-    return [to_review_read(review, title) for review, title in rows]
+        .outerjoin(counts, counts.c.review_id == Review.id)
+    )
+    total_statement = select(func.count()).select_from(Review)
+    if movie_id is not None:
+        statement = statement.where(Review.movie_id == movie_id)
+        total_statement = total_statement.where(Review.movie_id == movie_id)
+    order: list[Any] = [col(Review.created_at).desc(), col(Review.id).desc()]
+    if sort == "comments":
+        order.insert(0, comment_count.desc())
+    rows = session.exec(statement.order_by(*order).offset(skip).limit(limit)).all()
+    response.headers["X-Total-Count"] = str(session.exec(total_statement).one())
+    return [to_review_read(review, title, count) for review, title, count in rows]
 
 
 @router.get(
@@ -126,7 +169,9 @@ def get_review(review_id: int, session: SessionDep) -> ReviewRead:
     review = session.get(Review, review_id)
     if review is None:
         raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="리뷰를 찾을 수 없습니다")
-    return to_review_read(review, review.movie.title if review.movie else None)
+    return to_review_read(
+        review, review.movie.title if review.movie else None, count_comments(session, review_id)
+    )
 
 
 @router.delete(
