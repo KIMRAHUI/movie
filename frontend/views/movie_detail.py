@@ -24,6 +24,7 @@ from frontend.views import reviews
 # 상세 화면은 주소(?movie=ID)에 담는다. 사이드바 메뉴를 누르면 주소가 비워져 목록으로 돌아온다
 DETAIL_PARAM = "movie"
 COMMENT_MAX = 500
+REVIEW_MAX = 1000  # 백엔드의 리뷰 길이 제한과 같은 값
 COMMENTS_PAGE = 5  # 댓글은 처음에 이만큼만 보이고, '더보기'를 누를 때마다 이만큼씩 늘어난다
 SHOW_ALL = 10**6
 REPORT_LIMIT = 3  # 백엔드의 신고 삭제 기준과 같은 값 (안내 문구용)
@@ -314,6 +315,34 @@ def delete_review(review_id: int) -> None:
         st.rerun()
 
 
+def update_review(review_id: int, content: str) -> bool:
+    return run_action("리뷰 수정", lambda: get_api().update_review(review_id, content))
+
+
+def render_review_edit(review: Review) -> None:
+    """내가 쓴 리뷰에만 나오는 수정 버튼. 저장하면 감성분석을 다시 해서 점수도 바뀐다."""
+    user = auth.current_user()
+    if user is None or review["author_name"] != user["nickname"]:
+        return
+    with st.popover(
+        "수정",
+        icon=":material/edit:",
+        type="tertiary",
+        key=popover_key("review_edit_pop", review["id"]),
+    ):
+        key = f"review_edit_{review['id']}"
+        with st.form(key):
+            content = st.text_area(
+                "리뷰 내용", value=review["content"], max_chars=REVIEW_MAX, key=f"{key}_c"
+            )
+            submitted = st.form_submit_button("저장")
+        st.caption("저장하면 감성분석을 다시 해서 리뷰 온도에 반영돼요.")
+    if submitted and content.strip() and update_review(review["id"], content.strip()):
+        st.toast("리뷰를 수정했어요.", icon=":material/edit:")
+        close_popovers()
+        st.rerun()
+
+
 def render_review_delete(review: Review) -> None:
     """내가 쓴 리뷰에만 나오는 삭제 버튼. 댓글도 함께 지워지므로 한 번 더 확인한다."""
     user = auth.current_user()
@@ -350,6 +379,7 @@ def render_comments(review: Review) -> None:
             args=(review["id"],),
         )
         render_new_comment_form(review["id"])
+        render_review_edit(review)
         render_review_delete(review)
     if is_open and comments:
         key = more_key("comments", review["id"])

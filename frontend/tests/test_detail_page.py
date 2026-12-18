@@ -60,8 +60,8 @@ def test_comment_and_reply_are_shown_nested_and_replies_have_no_reply_button(
     assert "저도 봤어요" in texts
     assert "저도요" in texts
     # 둘 다 내가 쓴 댓글이라 '수정'은 둘 다 있지만 '답글'은 최상위 댓글에만 하나 있다.
-    # '댓글 쓰기'와 (내가 쓴 리뷰의) '삭제'는 리뷰 줄에 하나씩 있다.
-    assert popover_labels(app) == ["답글", "댓글 쓰기", "삭제", "수정", "수정"]
+    # '댓글 쓰기'와 (내가 쓴 리뷰의) '수정'·'삭제'는 리뷰 줄에 하나씩 있다.
+    assert popover_labels(app) == ["답글", "댓글 쓰기", "삭제", "수정", "수정", "수정"]
 
 
 def test_only_my_comments_have_edit_and_delete(api: CineMoodApi, make_api: ApiFactory) -> None:
@@ -75,7 +75,7 @@ def test_only_my_comments_have_edit_and_delete(api: CineMoodApi, make_api: ApiFa
     delete_keys = [b.key for b in app.button if b.key and b.key.startswith("del_")]
     assert delete_keys == [f"del_{mine['id']}"]
     assert f"del_{theirs['id']}" not in delete_keys
-    assert popover_labels(app) == ["답글", "답글", "댓글 쓰기", "삭제", "수정", "신고"]
+    assert popover_labels(app) == ["답글", "답글", "댓글 쓰기", "삭제", "수정", "수정", "신고"]
 
 
 def test_delete_button_removes_my_comment(api: CineMoodApi) -> None:
@@ -426,6 +426,38 @@ def test_only_my_review_has_delete_button_and_it_removes_the_review(
 
     assert not app.exception
     assert [r["id"] for r in api.list_reviews(movie_id=movie_id)] == [other_review["id"]]
+
+
+def test_only_my_review_has_edit_form_and_saving_reruns_sentiment(
+    api: CineMoodApi, make_api: ApiFactory
+) -> None:
+    movie_id, review_id = setup_review(api)
+    other = make_api("남계정")
+    other_review = other.create_review(movie_id, "남이 쓴 리뷰예요 정말 좋아요")
+
+    app = open_detail(api, movie_id)
+
+    edit_keys = [t.key for t in app.text_area if str(t.key).startswith("review_edit_")]
+    assert edit_keys == [f"review_edit_{review_id}_c"]  # 남의 리뷰에는 수정 폼이 없다
+    assert f"review_edit_{other_review['id']}_c" not in edit_keys
+
+    app.text_area(key=f"review_edit_{review_id}_c").input("다시 보니 내용이 많이 바뀌었어요")
+    next(b for b in app.button if b.label == "저장" and b.key and "review_edit" in b.key).click()
+    app.run()
+
+    assert not app.exception
+    mine = next(r for r in api.list_reviews(movie_id=movie_id) if r["id"] == review_id)
+    assert mine["content"] == "다시 보니 내용이 많이 바뀌었어요"
+
+
+def test_anonymous_visitor_has_no_review_edit_form(
+    api: CineMoodApi, anonymous_api: CineMoodApi
+) -> None:
+    movie_id, _ = setup_review(api)
+
+    app = open_detail(anonymous_api, movie_id)
+
+    assert not [t for t in app.text_area if str(t.key).startswith("review_edit_")]
 
 
 def test_anonymous_visitor_has_no_review_delete_button(
