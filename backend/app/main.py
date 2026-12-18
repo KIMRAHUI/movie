@@ -36,7 +36,7 @@ TAGS_METADATA = [
     {"name": "auth", "description": "회원가입·로그인 (닉네임+비밀번호, JWT 토큰)"},
     {"name": "movies", "description": "영화 등록·조회·삭제"},
     {"name": "genres", "description": "장르별 영화 수"},
-    {"name": "reviews", "description": "리뷰 등록(로그인 필요, 감성분석 자동 실행)·조회·삭제"},
+    {"name": "reviews", "description": "리뷰 등록(로그인 필요, 감성분석 자동 실행)·조회·수정·삭제"},
     {
         "name": "comments",
         "description": "리뷰 댓글·대댓글 (내가 쓴 댓글만 수정·삭제, 신고 3회면 삭제 처리)",
