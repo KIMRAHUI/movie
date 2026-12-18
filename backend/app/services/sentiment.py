@@ -1,0 +1,115 @@
+"""리뷰 감성분석 서비스.
+
+- SentimentAnalyzer: 감성 분석기가 지켜야 할 인터페이스(Protocol).
+- KeywordSentimentAnalyzer: 모델 없이 동작하는 키워드 기준선 (5단계에서 ONNX 모델로 교체).
+- CachedSentimentAnalyzer: 같은 문장은 다시 추론하지 않도록 LRU 캐시로 감싼다.
+"""
+
+import logging
+import threading
+from typing import Protocol
+
+from cachetools import LRUCache
+
+from backend.app.models import SentimentLabel, SentimentResult
+
+logger = logging.getLogger(__name__)
+
+POSITIVE_THRESHOLD = 0.6  # 이 이상이면 긍정
+NEGATIVE_THRESHOLD = 0.4  # 이 이하이면 부정, 사이는 중립
+
+
+class SentimentAnalyzer(Protocol):
+    model_version: str
+
+    def predict(self, text: str) -> SentimentResult: ...
+
+
+def normalize_text(text: str) -> str:
+    return " ".join(text.split())
+
+
+def to_result(positive_prob: float, model_version: str) -> SentimentResult:
+    """긍정 확률(0~1)을 라벨과 점수(0~10)로 바꾼다."""
+    prob = min(max(positive_prob, 0.0), 1.0)
+    if prob >= POSITIVE_THRESHOLD:
+        label = SentimentLabel.POSITIVE
+    elif prob <= NEGATIVE_THRESHOLD:
+        label = SentimentLabel.NEGATIVE
+    else:
+        label = SentimentLabel.NEUTRAL
+    return SentimentResult(
+        label=label,
+        positive_prob=round(prob, 4),
+        score=round(prob * 10, 2),
+        model_version=model_version,
+    )
+
+
+class KeywordSentimentAnalyzer:
+    """키워드 개수로 긍정 확률을 추정하는 기준선.
+
+    부정 표현을 먼저 찾아 지워서 '재미없'이 '재미'(긍정)로 잡히지 않게 한다.
+    """
+
+    model_version = "keyword-baseline-v1"
+
+    NEGATIVE = ("재미없", "노잼", "최악", "지루", "별로", "아깝", "실망", "엉망", "유치", "후회")
+    POSITIVE = ("최고", "명작", "감동", "재밌", "재미있", "좋았", "추천", "훌륭", "소름", "완벽")
+
+    def predict(self, text: str) -> SentimentResult:
+        rest = normalize_text(text)
+        negative = 0
+        for word in self.NEGATIVE:
+            negative += rest.count(word)
+            rest = rest.replace(word, " ")
+        positive = sum(rest.count(word) for word in self.POSITIVE)
+        # 라플라스 평활: 단서가 하나도 없으면 0.5(중립)
+        prob = (positive + 1) / (positive + negative + 2)
+        return to_result(prob, self.model_version)
+
+
+class CachedSentimentAnalyzer:
+    """같은 문장 재추론을 막는 LRU 캐시.
+
+    def 엔드포인트는 스레드풀에서 동시에 돌기 때문에 캐시 접근은 Lock으로 보호하고,
+    추론 자체는 Lock 밖에서 한다.
+    """
+
+    def __init__(self, inner: SentimentAnalyzer, maxsize: int = 2048) -> None:
+        self.inner = inner
+        self.model_version = inner.model_version
+        self._cache: LRUCache[str, SentimentResult] = LRUCache(maxsize=maxsize)
+        self._lock = threading.Lock()
+        self.hits = 0
+        self.misses = 0
+
+    def predict(self, text: str) -> SentimentResult:
+        key = normalize_text(text)
+        with self._lock:
+            cached = self._cache.get(key)
+            if cached is not None:
+                self.hits += 1
+                return cached
+            self.misses += 1
+        result = self.inner.predict(key)
+        with self._lock:
+            self._cache[key] = result
+        return result
+
+    def stats(self) -> dict[str, int | float | None]:
+        total = self.hits + self.misses
+        return {
+            "hits": self.hits,
+            "misses": self.misses,
+            "hit_rate": round(self.hits / total, 3) if total else None,
+            "size": len(self._cache),
+            "maxsize": int(self._cache.maxsize),
+        }
+
+
+def load_sentiment_analyzer(cache_size: int) -> CachedSentimentAnalyzer:
+    """서버 시작 시 1회 호출. 5단계에서 ONNX 모델 로딩이 여기에 들어간다."""
+    analyzer = KeywordSentimentAnalyzer()
+    logger.warning("ONNX 모델 연결 전이라 키워드 기준선을 사용합니다: %s", analyzer.model_version)
+    return CachedSentimentAnalyzer(analyzer, maxsize=cache_size)

@@ -1,22 +1,47 @@
-"""영화 API: 등록, 전체/특정 조회, 삭제."""
+"""영화 API: 등록, 전체/특정 조회, 삭제, 영화별 리뷰·평점 조회."""
 
 import logging
-from typing import Annotated
+from typing import Annotated, Literal
 
 from fastapi import APIRouter, HTTPException, Query, status
+from sqlalchemy import func
 from sqlmodel import Session, col, select
 
 from backend.app.db import SessionDep
-from backend.app.models import Genre, Movie, MovieCreate, MovieGenreLink, MovieRead
+from backend.app.models import (
+    Genre,
+    Movie,
+    MovieCreate,
+    MovieGenreLink,
+    MovieRead,
+    RatingRead,
+    Review,
+    ReviewRead,
+    SentimentLabel,
+)
+from backend.app.routers.reviews import to_review_read
 
 logger = logging.getLogger(__name__)
 
 router = APIRouter(prefix="/movies", tags=["movies"])
 
 
-def to_movie_read(movie: Movie) -> MovieRead:
-    """테이블 모델 → 응답 모델 변환 (장르는 이름 리스트로 펼친다)."""
+def rating_stats(session: Session, movie_ids: list[int]) -> dict[int, tuple[float, int]]:
+    """영화별 (평균 감성 점수, 리뷰 수)를 한 번의 GROUP BY 쿼리로 구한다."""
+    if not movie_ids:
+        return {}
+    rows = session.exec(
+        select(Review.movie_id, func.avg(Review.sentiment_score), func.count())
+        .where(col(Review.movie_id).in_(movie_ids))
+        .group_by(col(Review.movie_id))
+    ).all()
+    return {movie_id: (round(float(avg), 1), int(count)) for movie_id, avg, count in rows}
+
+
+def to_movie_read(movie: Movie, stats: tuple[float, int] | None = None) -> MovieRead:
+    """테이블 모델 → 응답 모델 변환 (장르는 이름 리스트로, 평점은 집계값으로)."""
     assert movie.id is not None
+    rating, review_count = stats if stats else (None, 0)
     return MovieRead(
         id=movie.id,
         title=movie.title,
@@ -26,6 +51,8 @@ def to_movie_read(movie: Movie) -> MovieRead:
         overview=movie.overview,
         tmdb_id=movie.tmdb_id,
         genres=[genre.name for genre in movie.genres],
+        rating=rating,
+        review_count=review_count,
         created_at=movie.created_at,
     )
 
@@ -81,12 +108,14 @@ def create_movie(payload: MovieCreate, session: SessionDep) -> MovieRead:
     "",
     response_model=list[MovieRead],
     summary="전체 영화 조회",
-    description="최근 등록순으로 영화 목록을 돌려줍니다. 제목 검색(q)과 장르 필터를 지원합니다.",
+    description="영화 목록과 평균 평점을 돌려줍니다. 제목 검색(q), 장르 필터, "
+    "정렬(latest: 최근 등록순, rating: 평점 높은 순)을 지원합니다.",
 )
 def list_movies(
     session: SessionDep,
     q: Annotated[str | None, Query(description="제목 검색어 (부분 일치)")] = None,
     genre: Annotated[str | None, Query(description="장르 이름 (정확히 일치)")] = None,
+    sort: Annotated[Literal["latest", "rating"], Query(description="정렬 기준")] = "latest",
     skip: Annotated[int, Query(ge=0)] = 0,
     limit: Annotated[int, Query(ge=1, le=100)] = 50,
 ) -> list[MovieRead]:
@@ -95,10 +124,16 @@ def list_movies(
         stmt = stmt.where(col(Movie.title).contains(q))
     if genre:
         stmt = stmt.join(MovieGenreLink).join(Genre).where(Genre.name == genre)
-    stmt = (
-        stmt.order_by(col(Movie.created_at).desc(), col(Movie.id).desc()).offset(skip).limit(limit)
+    movies = list(
+        session.exec(stmt.order_by(col(Movie.created_at).desc(), col(Movie.id).desc())).all()
     )
-    return [to_movie_read(movie) for movie in session.exec(stmt).all()]
+
+    stats = rating_stats(session, [m.id for m in movies if m.id is not None])
+    results = [to_movie_read(m, stats.get(m.id) if m.id is not None else None) for m in movies]
+    if sort == "rating":
+        # 평점 없는 영화는 뒤로 (영화 수가 수백 편 수준이라 메모리 정렬로 충분)
+        results.sort(key=lambda m: (m.rating is None, -(m.rating or 0)))
+    return results[skip : skip + limit]
 
 
 @router.get(
@@ -108,14 +143,15 @@ def list_movies(
     responses={404: {"description": "영화 없음"}},
 )
 def get_movie(movie_id: int, session: SessionDep) -> MovieRead:
-    return to_movie_read(get_movie_or_404(session, movie_id))
+    movie = get_movie_or_404(session, movie_id)
+    return to_movie_read(movie, rating_stats(session, [movie_id]).get(movie_id))
 
 
 @router.delete(
     "/{movie_id}",
     status_code=status.HTTP_204_NO_CONTENT,
     summary="특정 영화 삭제",
-    description="영화를 삭제합니다. 연결된 장르 매핑도 함께 지워집니다.",
+    description="영화를 삭제합니다. 이 영화의 리뷰와 장르 매핑도 함께 지워집니다.",
     responses={404: {"description": "영화 없음"}},
 )
 def delete_movie(movie_id: int, session: SessionDep) -> None:
@@ -123,3 +159,51 @@ def delete_movie(movie_id: int, session: SessionDep) -> None:
     session.delete(movie)
     session.commit()
     logger.info("영화 삭제: id=%s title=%s", movie_id, movie.title)
+
+
+@router.get(
+    "/{movie_id}/reviews",
+    response_model=list[ReviewRead],
+    tags=["reviews"],
+    summary="특정 영화의 리뷰 조회",
+    description="특정 영화의 리뷰를 최신순으로 돌려줍니다.",
+    responses={404: {"description": "영화 없음"}},
+)
+def list_movie_reviews(
+    movie_id: int,
+    session: SessionDep,
+    skip: Annotated[int, Query(ge=0)] = 0,
+    limit: Annotated[int, Query(ge=1, le=100)] = 50,
+) -> list[ReviewRead]:
+    movie = get_movie_or_404(session, movie_id)
+    reviews = session.exec(
+        select(Review)
+        .where(Review.movie_id == movie_id)
+        .order_by(col(Review.created_at).desc(), col(Review.id).desc())
+        .offset(skip)
+        .limit(limit)
+    ).all()
+    return [to_review_read(review, movie.title) for review in reviews]
+
+
+@router.get(
+    "/{movie_id}/rating",
+    response_model=RatingRead,
+    tags=["ratings"],
+    summary="특정 영화의 평점 조회",
+    description="평점 = 이 영화 리뷰들의 감성 점수(0~10) 평균. 긍정 리뷰 비율도 함께 돌려줍니다.",
+    responses={404: {"description": "영화 없음"}},
+)
+def get_movie_rating(movie_id: int, session: SessionDep) -> RatingRead:
+    get_movie_or_404(session, movie_id)
+    labels = session.exec(select(Review.sentiment_label).where(Review.movie_id == movie_id)).all()
+    stats = rating_stats(session, [movie_id]).get(movie_id)
+    if not labels or stats is None:
+        return RatingRead(movie_id=movie_id, rating=None, review_count=0, positive_ratio=None)
+    positive = sum(1 for label in labels if label == SentimentLabel.POSITIVE)
+    return RatingRead(
+        movie_id=movie_id,
+        rating=stats[0],
+        review_count=stats[1],
+        positive_ratio=round(positive / len(labels), 3),
+    )
