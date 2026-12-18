@@ -15,6 +15,7 @@ class Settings(BaseSettings):
     log_level: str = "INFO"
     tmdb_api_key: str | None = None  # .env의 TMDB_API_KEY를 자동으로 읽음
     sentiment_cache_size: int = 2048  # 감성 결과 LRU 캐시 크기
+    seed_demo_data: bool = True  # DB가 비어 있으면 데모 영화·리뷰를 넣는다
     sentiment_model_dir: Path = BACKEND_DIR / "models" / "koelectra-nsmc"
 
 
