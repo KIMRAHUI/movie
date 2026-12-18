@@ -9,10 +9,10 @@ from fastapi.responses import JSONResponse
 from sqlalchemy.engine import Engine
 from sqlmodel import Session
 
-from backend.app.config import Settings, get_settings
+from backend.app.config import DEFAULT_SECRET_KEY, Settings, get_settings
 from backend.app.db import build_engine, create_db_and_tables
 from backend.app.logging_config import setup_logging
-from backend.app.routers import comments, genres, movies, reviews, tmdb
+from backend.app.routers import auth, comments, genres, movies, reviews, tmdb
 from backend.app.routers import sentiment as sentiment_api  # 파라미터 이름 sentiment와 충돌 방지
 from backend.app.seed import seed_demo_data
 from backend.app.services.guard import (
@@ -33,10 +33,14 @@ WRITE_METHODS = frozenset({"POST", "PUT", "PATCH", "DELETE"})
 CLIENT_ID_HEADER = "x-client-id"
 
 TAGS_METADATA = [
+    {"name": "auth", "description": "회원가입·로그인 (닉네임+비밀번호, JWT 토큰)"},
     {"name": "movies", "description": "영화 등록·조회·삭제"},
     {"name": "genres", "description": "장르별 영화 수"},
-    {"name": "reviews", "description": "리뷰 등록(감성분석 자동 실행)·조회·삭제"},
-    {"name": "comments", "description": "리뷰 댓글·대댓글 (내가 쓴 댓글만 수정·삭제)"},
+    {"name": "reviews", "description": "리뷰 등록(로그인 필요, 감성분석 자동 실행)·조회·삭제"},
+    {
+        "name": "comments",
+        "description": "리뷰 댓글·대댓글 (내가 쓴 댓글만 수정·삭제, 신고 3회면 삭제 처리)",
+    },
     {"name": "ratings", "description": "영화별 평점 (리뷰 감성 점수 평균)"},
     {"name": "tmdb", "description": "TMDB 영화 검색·가져오기"},
     {"name": "sentiment", "description": "감성분석 단독 실행"},
@@ -62,6 +66,8 @@ async def lifespan(app: FastAPI) -> AsyncIterator[None]:
     if app.state.tmdb is None and settings.tmdb_api_key:  # 키가 있을 때만 실제 클라이언트 생성
         own_client = TmdbClient(settings.tmdb_api_key)
         app.state.tmdb = own_client
+    if get_settings().secret_key == DEFAULT_SECRET_KEY:
+        logger.warning("SECRET_KEY가 기본값입니다. 배포할 때는 환경 변수로 바꾸세요")
     logger.info("CineMood API 시작")
     yield
     if own_client is not None:
@@ -169,6 +175,7 @@ def create_app(
         analyzer: CachedSentimentAnalyzer | None = app.state.sentiment
         return {"status": "ok", "model_version": analyzer.model_version if analyzer else None}
 
+    app.include_router(auth.router, prefix=API_PREFIX)
     app.include_router(movies.router, prefix=API_PREFIX)
     app.include_router(genres.router, prefix=API_PREFIX)
     app.include_router(reviews.router, prefix=API_PREFIX)

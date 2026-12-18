@@ -1,11 +1,13 @@
 """영화 상세 화면: 영화 정보, 리뷰 온도, 리뷰 목록, 리뷰별 댓글·대댓글.
 
-내가 쓴 댓글(백엔드가 is_mine으로 알려 준다)에만 수정·삭제 버튼을 보여 준다.
-화면에서 숨기는 것과 별개로 백엔드도 남의 댓글 수정·삭제는 403으로 막는다.
+내가 쓴 댓글(백엔드가 is_mine으로 알려 준다)에만 수정·삭제 버튼을, 남의 댓글에는 신고 버튼을
+보여 준다. 화면에서 숨기는 것과 별개로 백엔드도 남의 댓글 수정·삭제는 403으로 막는다.
+리뷰·댓글 쓰기는 로그인한 사용자만 할 수 있고, 로그인하지 않았으면 안내 문구가 나온다.
 """
 
 import streamlit as st
 
+from frontend import auth
 from frontend.api import ApiError, Comment, Movie, Review
 from frontend.format import (
     escape_markdown,
@@ -19,12 +21,12 @@ from frontend.session import get_api
 from frontend.styles import CARD_CSS
 from frontend.views import reviews
 
-AUTHOR_KEY = "comment_author"  # 한 번 쓴 이름은 다음 댓글에도 채워 둔다
 # 상세 화면은 주소(?movie=ID)에 담는다. 사이드바 메뉴를 누르면 주소가 비워져 목록으로 돌아온다
 DETAIL_PARAM = "movie"
 COMMENT_MAX = 500
 COMMENTS_PAGE = 5  # 댓글은 처음에 이만큼만 보이고, '더보기'를 누를 때마다 이만큼씩 늘어난다
 SHOW_ALL = 10**6
+REPORT_LIMIT = 3  # 백엔드의 신고 삭제 기준과 같은 값 (안내 문구용)
 REPLIES_PAGE = 3  # 답글도 마찬가지 (댓글마다 따로 센다)
 
 DETAIL_CSS = """
@@ -106,7 +108,7 @@ def run_action(action: str, call: object) -> bool:
     try:
         call()
     except ApiError as exc:
-        st.error(f"{action} 실패: {exc}")
+        st.error(f"{action} 실패: {auth.error_text(exc)}")
         return False
     return True
 
@@ -123,18 +125,29 @@ def open_key(review_id: int) -> str:
     return f"comments_open_{review_id}"
 
 
+POPOVER_NONCE = "popover_nonce"
+
+
+def popover_key(name: str, target_id: int) -> str:
+    """팝오버 key. 등록·저장에 성공하면 nonce가 올라 key가 바뀌고, 팝오버는 닫힌 채 나온다."""
+    return f"{name}_{target_id}_{st.session_state.get(POPOVER_NONCE, 0)}"
+
+
+def close_popovers() -> None:
+    st.session_state[POPOVER_NONCE] = st.session_state.get(POPOVER_NONCE, 0) + 1
+
+
 def toggle_comments(review_id: int) -> None:
     st.session_state[open_key(review_id)] = not st.session_state.get(open_key(review_id), False)
 
 
-def submit_comment(review_id: int, author: str, content: str, parent_id: int | None) -> None:
-    if not author.strip() or not content.strip():
-        st.error("이름과 내용을 입력해 주세요.")
+def submit_comment(review_id: int, content: str, parent_id: int | None) -> None:
+    if not content.strip():
+        st.error("내용을 입력해 주세요.")
         return
-    st.session_state[AUTHOR_KEY] = author.strip()
     if run_action(
         "댓글 등록",
-        lambda: get_api().create_comment(review_id, author.strip(), content.strip(), parent_id),
+        lambda: get_api().create_comment(review_id, content.strip(), parent_id),
     ):
         # 방금 쓴 댓글이 바로 보이게 목록을 펼치고, 더보기로 가려진 부분도 모두 보여 준다
         st.session_state[open_key(review_id)] = True
@@ -142,24 +155,35 @@ def submit_comment(review_id: int, author: str, content: str, parent_id: int | N
             st.session_state[more_key("comments", review_id)] = SHOW_ALL
         else:
             st.session_state[more_key("replies", parent_id)] = SHOW_ALL
+        close_popovers()
         st.rerun()
 
 
 def render_reply_form(review_id: int, parent: Comment) -> None:
-    with st.popover("답글", icon=":material/subdirectory_arrow_right:", type="tertiary"):
+    with st.popover(
+        "답글",
+        icon=":material/subdirectory_arrow_right:",
+        type="tertiary",
+        key=popover_key("reply_pop", parent["id"]),
+    ):
+        if auth.current_user() is None:
+            auth.login_notice("답글은 로그인한 사람만 쓸 수 있어요.")
+            return
         key = f"reply_{parent['id']}"
         with st.form(key, clear_on_submit=True):
-            author = st.text_input(
-                "이름", value=st.session_state.get(AUTHOR_KEY, ""), key=f"{key}_a"
-            )
             content = st.text_area("답글", max_chars=COMMENT_MAX, key=f"{key}_c")
             submitted = st.form_submit_button("답글 등록")
         if submitted:
-            submit_comment(review_id, author, content, parent["id"])
+            submit_comment(review_id, content, parent["id"])
 
 
 def render_edit_form(comment: Comment) -> None:
-    with st.popover("수정", icon=":material/edit:", type="tertiary"):
+    with st.popover(
+        "수정",
+        icon=":material/edit:",
+        type="tertiary",
+        key=popover_key("edit_pop", comment["id"]),
+    ):
         key = f"edit_{comment['id']}"
         with st.form(key):
             content = st.text_area(
@@ -167,7 +191,33 @@ def render_edit_form(comment: Comment) -> None:
             )
             submitted = st.form_submit_button("저장")
         if submitted and content.strip() and update_comment(comment["id"], content.strip()):
+            close_popovers()
             st.rerun()
+
+
+def report_comment(comment_id: int) -> None:
+    try:
+        result = get_api().report_comment(comment_id)
+    except ApiError as exc:
+        st.error(f"댓글 신고 실패: {auth.error_text(exc)}")
+        return
+    if result["removed"]:
+        st.toast("신고가 쌓여서 이 댓글이 삭제 처리되었어요.", icon=":material/flag:")
+    else:
+        st.toast("신고했어요. 확인 후 조치할게요.", icon=":material/flag:")
+    st.rerun()
+
+
+def render_report(comment: Comment) -> None:
+    """남의 댓글 신고. 실수로 누르지 않게 한 번 더 확인한다. 이미 신고했으면 표시만 한다."""
+    if comment["reported_by_me"]:
+        st.caption(":material/flag: 신고함")
+        return
+    with st.popover("신고", icon=":material/flag:", type="tertiary"):
+        st.caption(f"이 댓글을 신고할까요? 신고가 {REPORT_LIMIT}번 쌓이면 삭제돼요.")
+        reported = st.button("신고하기", key=f"report_{comment['id']}", type="primary")
+    if reported:
+        report_comment(comment["id"])
 
 
 def more_key(kind: str, target_id: int) -> str:
@@ -219,6 +269,8 @@ def render_comment(review_id: int, comment: Comment, is_reply: bool) -> None:
             )
             if deleted and delete_comment(comment["id"]):
                 st.rerun()
+        elif auth.current_user() is not None:
+            render_report(comment)
 
 
 def render_thread(review_id: int, comment: Comment) -> None:
@@ -236,17 +288,22 @@ def render_thread(review_id: int, comment: Comment) -> None:
 
 def render_new_comment_form(review_id: int) -> None:
     """리뷰에 다는 댓글. 폼을 목록 아래에 두면 마지막 댓글의 답글 폼처럼 보여서 팝오버로 뺐다."""
-    with st.popover("댓글 쓰기", icon=":material/edit_note:", type="tertiary"):
+    with st.popover(
+        "댓글 쓰기",
+        icon=":material/edit_note:",
+        type="tertiary",
+        key=popover_key("new_comment_pop", review_id),
+    ):
+        if auth.current_user() is None:
+            auth.login_notice("댓글은 로그인한 사람만 쓸 수 있어요.")
+            return
         with st.form(f"new_comment_{review_id}", clear_on_submit=True):
-            author = st.text_input(
-                "이름", value=st.session_state.get(AUTHOR_KEY, ""), key=f"nc_a_{review_id}"
-            )
             content = st.text_area(
                 "이 리뷰에 댓글 쓰기", max_chars=COMMENT_MAX, key=f"nc_c_{review_id}"
             )
             submitted = st.form_submit_button("댓글 등록")
         if submitted:
-            submit_comment(review_id, author, content, None)
+            submit_comment(review_id, content, None)
 
 
 def render_comments(review: Review) -> None:
@@ -380,31 +437,30 @@ def render_info(movie: Movie) -> None:
 
 
 def render_review_form(movie: Movie) -> None:
-    """이 영화에 바로 리뷰를 쓴다. 등록하면 감성분석이 실행되고 결과를 보여 준다."""
+    """이 영화에 바로 리뷰를 쓴다(로그인 필요). 등록하면 감성분석이 실행되고 결과를 보여 준다."""
     flash: Review | None = st.session_state.pop(FLASH_KEY, None)
     if flash is not None:
         reviews.show_sentiment_result(flash)
+    user = auth.current_user()
+    if user is None:
+        auth.login_notice("리뷰는 로그인한 사람만 쓸 수 있어요.")
+        return
     with st.form("detail_review_form", clear_on_submit=True):
-        author = st.text_input(
-            "작성자 이름", value=st.session_state.get(AUTHOR_KEY, ""), max_chars=50, key="dr_author"
+        content = st.text_area(
+            f"리뷰 내용 · 작성자 {user['nickname']}", max_chars=1000, key="dr_content"
         )
-        content = st.text_area("리뷰 내용", max_chars=1000, key="dr_content")
         _, button_col = st.columns([5, 1])  # 등록 버튼은 폼 오른쪽 끝에
         submitted = button_col.form_submit_button("리뷰 등록", type="primary", width="stretch")
     if not submitted:
-        return
-    if not author.strip():
-        st.error("작성자 이름을 입력해 주세요.")
         return
     if len(content.strip()) < reviews.MIN_CONTENT_LENGTH:
         st.error(f"리뷰는 {reviews.MIN_CONTENT_LENGTH}자 이상 써 주세요.")
         return
     try:
-        created = get_api().create_review(movie["id"], author.strip(), content.strip())
+        created = get_api().create_review(movie["id"], content.strip())
     except ApiError as exc:
-        st.error(str(exc))
+        st.error(auth.error_text(exc))
         return
-    st.session_state[AUTHOR_KEY] = author.strip()
     st.session_state[FLASH_KEY] = created
     st.session_state[RESET_FLAG] = True
     st.rerun()

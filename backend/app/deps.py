@@ -2,8 +2,13 @@
 
 from typing import Annotated
 
-from fastapi import Depends, Header, HTTPException, Request, status
+from fastapi import Depends, HTTPException, Request, status
+from fastapi.security import HTTPAuthorizationCredentials, HTTPBearer
 
+from backend.app.config import get_settings
+from backend.app.db import SessionDep
+from backend.app.models import User
+from backend.app.services.auth import decode_access_token
 from backend.app.services.guard import DuplicateGuard
 from backend.app.services.sentiment import CachedSentimentAnalyzer
 from backend.app.services.tmdb import MovieCatalog
@@ -40,19 +45,32 @@ def get_duplicate_guard(request: Request) -> DuplicateGuard | None:
 DuplicateGuardDep = Annotated[DuplicateGuard | None, Depends(get_duplicate_guard)]
 
 
-def get_client_id(x_client_id: Annotated[str | None, Header()] = None) -> str | None:
-    """요청한 사용자 식별자. 댓글을 누가 썼는지 가리는 데 쓴다 (없으면 None)."""
-    return x_client_id[:64] if x_client_id else None
+bearer_scheme = HTTPBearer(auto_error=False, description="로그인 응답의 access_token")
 
 
-ClientIdDep = Annotated[str | None, Depends(get_client_id)]
+def get_optional_user(
+    credentials: Annotated[HTTPAuthorizationCredentials | None, Depends(bearer_scheme)],
+    session: SessionDep,
+) -> User | None:
+    """토큰이 유효하면 로그인한 사용자, 아니면 None. 로그인 없이도 되는 조회에서 쓴다."""
+    if credentials is None:
+        return None
+    user_id = decode_access_token(credentials.credentials, get_settings().secret_key)
+    return session.get(User, user_id) if user_id is not None else None
 
 
-def require_client_id(client_id: ClientIdDep) -> str:
-    """쓰기 요청은 사용자를 알아야 한다. 헤더가 없으면 400."""
-    if client_id is None:
-        raise HTTPException(status.HTTP_400_BAD_REQUEST, detail="X-Client-Id 헤더가 필요합니다")
-    return client_id
+OptionalUserDep = Annotated[User | None, Depends(get_optional_user)]
 
 
-OwnerDep = Annotated[str, Depends(require_client_id)]
+def get_current_user(user: OptionalUserDep) -> User:
+    """로그인이 필요한 요청. 토큰이 없거나 틀렸거나 만료되었으면 401."""
+    if user is None:
+        raise HTTPException(
+            status.HTTP_401_UNAUTHORIZED,
+            detail="로그인이 필요합니다",
+            headers={"WWW-Authenticate": "Bearer"},
+        )
+    return user
+
+
+CurrentUserDep = Annotated[User, Depends(get_current_user)]

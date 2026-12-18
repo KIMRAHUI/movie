@@ -5,6 +5,7 @@ from typing import Any
 
 import streamlit as st
 
+from frontend import auth
 from frontend.api import ApiError, TmdbItem
 from frontend.format import escape_markdown, format_year
 from frontend.session import get_api
@@ -51,7 +52,7 @@ def render_manual_form() -> None:
     try:
         movie = get_api().create_movie(payload)
     except ApiError as exc:
-        st.error(str(exc))
+        st.error(auth.error_text(exc))
         return
     st.success(f"'{movie['title']}'을(를) 등록했습니다.")
 
@@ -70,7 +71,7 @@ def render_tmdb_result(item: TmdbItem) -> None:
         try:
             movie = get_api().import_tmdb(item["tmdb_id"])
         except ApiError as exc:
-            st.error(str(exc))
+            st.error(auth.error_text(exc))
             return
         st.success(f"'{movie['title']}'을(를) 등록했습니다.")
 
@@ -128,7 +129,7 @@ def render_bulk_import() -> None:
         with st.spinner("TMDB에서 영화를 가져오는 중이에요. 잠시만 기다려 주세요..."):
             result = get_api().import_bulk(category, genres, count)
     except ApiError as exc:
-        st.error(str(exc))
+        st.error(auth.error_text(exc))
         return
     st.success(
         f"{len(result['imported'])}편을 등록했어요. "
@@ -140,6 +141,9 @@ def render_bulk_import() -> None:
 
 def render() -> None:
     st.title("영화 추가")
+    if auth.current_user() is None:
+        auth.login_notice("영화는 로그인한 사람만 추가할 수 있어요.")
+        return
     manual_tab, tmdb_tab = st.tabs(["직접 입력", "TMDB에서 가져오기"])
     with manual_tab:
         render_manual_form()

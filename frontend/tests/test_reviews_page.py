@@ -1,13 +1,14 @@
 from streamlit.testing.v1 import AppTest
 
 from frontend.api import CineMoodApi
+from frontend.tests.conftest import attach
 
 REVIEW_PAGE = "from frontend.views import reviews\nreviews.render()"
 
 
 def run_page(api: CineMoodApi) -> AppTest:
     app = AppTest.from_string(REVIEW_PAGE)
-    app.session_state["api"] = api
+    attach(app, api)
     return app.run()
 
 
@@ -26,7 +27,6 @@ def test_submit_review_shows_sentiment_and_appears_in_latest(api: CineMoodApi) -
     add_movie(api)
     app = run_page(api)
 
-    app.text_input(key="review_author").input("민수")
     app.text_area(key="review_content").input("정말 좋았어요 다시 보고 싶어요")
     app.button[0].click()
     app.run()
@@ -36,14 +36,13 @@ def test_submit_review_shows_sentiment_and_appears_in_latest(api: CineMoodApi) -
     assert [metric.value for metric in app.metric] == ["긍정", "9.0", "90.0%"]
     captions = [caption.value for caption in app.caption]
     assert any("영화 ID 1 · 기생충" in text for text in captions)
-    assert any("긍정 · 9.0점" in text and "민수" in text for text in captions)
+    assert any("긍정 · 9.0점" in text and "테스터" in text for text in captions)
 
 
 def test_short_review_is_rejected_before_calling_backend(api: CineMoodApi) -> None:
     add_movie(api)
     app = run_page(api)
 
-    app.text_input(key="review_author").input("민수")
     app.text_area(key="review_content").input("좋아")
     app.button[0].click()
     app.run()
@@ -52,21 +51,20 @@ def test_short_review_is_rejected_before_calling_backend(api: CineMoodApi) -> No
     assert api.list_reviews() == []
 
 
-def test_review_requires_author(api: CineMoodApi) -> None:
+def test_review_form_needs_login(anonymous_api: CineMoodApi, api: CineMoodApi) -> None:
     add_movie(api)
-    app = run_page(api)
 
-    app.text_area(key="review_content").input("정말 좋았어요 최고예요")
-    app.button[0].click()
-    app.run()
+    app = run_page(anonymous_api)
 
-    assert any("작성자 이름" in error.value for error in app.error)
+    assert not app.exception
+    assert not app.text_area  # 로그인하지 않으면 입력 폼이 없다
+    assert any("로그인한 사람만" in caption.value for caption in app.caption)
 
 
 def test_latest_list_shows_only_ten_newest_reviews(api: CineMoodApi) -> None:
     movie_id = add_movie(api)
     for number in range(12):
-        api.create_review(movie_id, "민수", f"{number}번째 리뷰입니다 좋았어요")
+        api.create_review(movie_id, f"{number}번째 리뷰입니다 좋았어요")
 
     app = run_page(api)
 

@@ -1,5 +1,7 @@
 from fastapi.testclient import TestClient
 
+from backend.tests.helpers import auth_headers
+
 MOVIES = "/api/v1/movies"
 REVIEWS = "/api/v1/reviews"
 
@@ -92,6 +94,16 @@ def test_movie_reviews_and_delete(client: TestClient, movie_id: int) -> None:
     assert client.get(f"{REVIEWS}/{review['id']}").status_code == 200
     assert client.delete(f"{REVIEWS}/{review['id']}").status_code == 204
     assert client.get(f"{REVIEWS}/{review['id']}").status_code == 404
+
+
+def test_other_users_review_cannot_be_deleted(client: TestClient, movie_id: int) -> None:
+    review = post_review(client, movie_id, "좋은 영화였어요")
+    other = auth_headers(client, "남계정")
+
+    response = client.delete(f"{REVIEWS}/{review['id']}", headers=other)
+
+    assert response.status_code == 403
+    assert client.get(f"{REVIEWS}/{review['id']}").status_code == 200
 
 
 def test_deleting_movie_deletes_its_reviews(client: TestClient, movie_id: int) -> None:

@@ -5,12 +5,13 @@ from collections.abc import Callable, Iterator
 import httpx
 import pytest
 from fastapi.testclient import TestClient
+from streamlit.testing.v1 import AppTest
 
 from backend.app.db import build_engine
 from backend.app.main import create_app
 from backend.app.services.sentiment import CachedSentimentAnalyzer
 from backend.tests.conftest import FakeCatalog, FakeSentimentAnalyzer
-from frontend.api import CineMoodApi
+from frontend.api import ApiError, CineMoodApi
 
 
 @pytest.fixture
@@ -25,12 +26,27 @@ def backend() -> Iterator[TestClient]:
         yield client
 
 
-ApiFactory = Callable[[str], CineMoodApi]
+PASSWORD = "pass1234"
+DEFAULT_NICKNAME = "테스터"
+ApiFactory = Callable[..., CineMoodApi]
+
+
+def attach(app: AppTest, api: CineMoodApi) -> AppTest:
+    """AppTest 세션에 백엔드 클라이언트를 넣는다. 로그인한 클라이언트면 화면 상태도 맞춰 준다."""
+    app.session_state["api"] = api
+    if api.token:
+        app.session_state["auth_user"] = api.me()
+    app.session_state["auth_restored"] = True  # 쿠키로 로그인을 되살리는 단계는 건너뛴다
+    return app
 
 
 @pytest.fixture
 def make_api(backend: TestClient) -> ApiFactory:
-    """사용자(X-Client-Id)마다 백엔드 앱에 직접 연결된 클라이언트를 만든다. 전송 계층은 가짜다."""
+    """사용자마다 백엔드 앱에 직접 연결된 클라이언트를 만든다. 전송 계층은 가짜다.
+
+    nickname을 주면 그 닉네임으로 가입(이미 있으면 로그인)한 상태의 클라이언트를 돌려주고,
+    주지 않으면 로그인하지 않은 방문자다.
+    """
 
     def forward(request: httpx.Request) -> httpx.Response:
         response = backend.request(
@@ -48,13 +64,28 @@ def make_api(backend: TestClient) -> ApiFactory:
             content=response.content,
         )
 
-    def build(client_id: str) -> CineMoodApi:
+    def build(nickname: str | None = None) -> CineMoodApi:
         client = httpx.Client(base_url="http://testserver", transport=httpx.MockTransport(forward))
-        return CineMoodApi("http://testserver", client_id=client_id, client=client)
+        client_id = nickname.encode().hex()[:12] if nickname else "anonymous"  # 헤더는 ASCII만
+        api = CineMoodApi("http://testserver", client_id=client_id, client=client)
+        if nickname is not None:
+            try:
+                result = api.signup(nickname, PASSWORD)
+            except ApiError:  # 이미 가입한 닉네임
+                result = api.login(nickname, PASSWORD)
+            api.token = result["access_token"]
+        return api
 
     return build
 
 
 @pytest.fixture
 def api(make_api: ApiFactory) -> CineMoodApi:
-    return make_api("test-session")
+    """'테스터'로 로그인한 클라이언트."""
+    return make_api(DEFAULT_NICKNAME)
+
+
+@pytest.fixture
+def anonymous_api(make_api: ApiFactory) -> CineMoodApi:
+    """로그인하지 않은 방문자."""
+    return make_api()

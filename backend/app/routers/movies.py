@@ -3,11 +3,12 @@
 import logging
 from typing import Annotated, Literal
 
-from fastapi import APIRouter, HTTPException, Query, Request, status
+from fastapi import APIRouter, Depends, HTTPException, Query, Request, status
 from sqlalchemy import func
 from sqlmodel import Session, col, select
 
 from backend.app.db import SessionDep
+from backend.app.deps import get_current_user
 from backend.app.models import (
     Genre,
     Movie,
@@ -86,9 +87,13 @@ def get_movie_or_404(session: Session, movie_id: int) -> Movie:
     response_model=MovieRead,
     status_code=status.HTTP_201_CREATED,
     summary="영화 등록",
-    description="제목, 개봉일, 감독, 장르, 포스터 URL로 영화를 등록합니다. "
+    description="제목, 개봉일, 감독, 장르, 포스터 URL로 영화를 등록합니다. 로그인이 필요합니다. "
     "같은 제목·개봉일의 영화가 이미 있으면 409를 돌려줍니다.",
-    responses={409: {"description": "이미 등록된 영화"}},
+    dependencies=[Depends(get_current_user)],
+    responses={
+        401: {"description": "로그인 필요"},
+        409: {"description": "이미 등록된 영화"},
+    },
 )
 def create_movie(payload: MovieCreate, session: SessionDep) -> MovieRead:
     duplicate = session.exec(
@@ -160,8 +165,9 @@ def get_movie(movie_id: int, session: SessionDep) -> MovieRead:
     "/{movie_id}",
     status_code=status.HTTP_204_NO_CONTENT,
     summary="특정 영화 삭제",
-    description="영화를 삭제합니다. 이 영화의 리뷰와 장르 매핑도 함께 지워집니다.",
-    responses={404: {"description": "영화 없음"}},
+    description="영화를 삭제합니다(로그인 필요). 이 영화의 리뷰와 장르 매핑도 함께 지워집니다.",
+    dependencies=[Depends(get_current_user)],
+    responses={401: {"description": "로그인 필요"}, 404: {"description": "영화 없음"}},
 )
 def delete_movie(movie_id: int, session: SessionDep) -> None:
     movie = get_movie_or_404(session, movie_id)

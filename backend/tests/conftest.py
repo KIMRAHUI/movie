@@ -11,6 +11,9 @@ from backend.app.main import create_app
 from backend.app.models import MovieCreate, SentimentResult
 from backend.app.services.sentiment import CachedSentimentAnalyzer, to_result
 from backend.app.services.tmdb import TmdbNotFoundError, TmdbSearchItem
+from backend.tests.helpers import auth_headers
+
+DEFAULT_NICKNAME = "테스터"
 
 
 class FakeSentimentAnalyzer:
@@ -78,6 +81,8 @@ def sentiment() -> CachedSentimentAnalyzer:
 def client(sentiment: CachedSentimentAnalyzer) -> Iterator[TestClient]:
     app = create_app(engine=build_engine("sqlite://"), sentiment=sentiment, catalog=FakeCatalog())
     with TestClient(app) as test_client:  # with 를 써야 lifespan(테이블 생성)이 실행된다
+        # 쓰기 API는 로그인이 필요하므로 기본으로 '테스터'로 로그인한 상태로 시작한다
+        test_client.headers.update(auth_headers(test_client, DEFAULT_NICKNAME))
         yield test_client
 
 
