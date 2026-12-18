@@ -1,0 +1,52 @@
+[project]
+name = "mission18"
+version = "0.1.0"
+description = "CineMood: 영화 정보·리뷰·감성분석 서비스 (Streamlit + FastAPI + SQLModel)"
+readme = "README.md"
+authors = [
+    { name = "RAHUI", email = "rah610670@gmail.com" }
+]
+requires-python = ">=3.12"
+dependencies = [
+    "acachetools>=0.2.1",
+    "cachetools>=8.0.5",
+    "fastapi>=0.168.3",
+    "httpx>=0.29.0",
+    "pydantic-settings>=2.16.4",
+    "sqlmodel>=0.0.51",
+    "uvicorn[standard]>=0.58.0",
+]
+
+[dependency-groups]
+dev = [
+    "mypy>=2.5.0",
+    "pytest>=9.2.0",
+    "ruff>=0.17.8",
+    "types-cachetools>=7.0.0.20260713",
+]
+
+[tool.uv]
+package = false   # 설치용 패키지가 아니라 앱 프로젝트
+
+[tool.pytest.ini_options]
+pythonpath = ["."]            # backend.app... 형태로 import 가능하게
+testpaths = ["backend/tests"]
+addopts = "-q"                # 결과를 간결하게
+log_level = "INFO"            # 테스트에서 INFO 로그까지 잡기
+
+[tool.ruff]
+line-length = 100
+target-version = "py312"
+
+[tool.ruff.lint]
+# E/F 기본 오류, I import 정렬, UP 최신 문법, B 버그 패턴, SIM 단순화,
+# G/LOG 로깅 규칙 (logger에 f-string 금지 등)
+select = ["E", "F", "I", "UP", "B", "SIM", "G", "LOG"]
+
+[tool.mypy]
+python_version = "3.12"
+disallow_untyped_defs = true   # 타입힌트 없는 함수는 오류
+check_untyped_defs = true
+no_implicit_optional = true
+warn_unused_ignores = true
+plugins = ["pydantic.mypy"]
