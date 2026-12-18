@@ -1,6 +1,7 @@
 """SQLModel 테이블 모델과 요청·응답 모델."""
 
 from datetime import UTC, date, datetime
+from enum import StrEnum
 
 from pydantic import field_validator
 from sqlmodel import Field, Relationship, SQLModel
@@ -49,6 +50,32 @@ class Movie(MovieBase, table=True):
     created_at: datetime = Field(default_factory=utcnow)
 
     genres: list[Genre] = Relationship(back_populates="movies", link_model=MovieGenreLink)
+    reviews: list["Review"] = Relationship(back_populates="movie", cascade_delete=True)
+
+
+class SentimentLabel(StrEnum):
+    POSITIVE = "positive"
+    NEUTRAL = "neutral"
+    NEGATIVE = "negative"
+
+
+class ReviewBase(SQLModel):
+    movie_id: int = Field(foreign_key="movies.id", index=True, ondelete="CASCADE")
+    author_name: str = Field(min_length=1, max_length=50)
+    content: str = Field(min_length=5, max_length=1000)
+
+
+class Review(ReviewBase, table=True):
+    __tablename__ = "reviews"
+
+    id: int | None = Field(default=None, primary_key=True)
+    sentiment_label: SentimentLabel
+    positive_prob: float = Field(ge=0, le=1)
+    sentiment_score: float = Field(ge=0, le=10)
+    model_version: str = Field(max_length=60)
+    created_at: datetime = Field(default_factory=utcnow, index=True)
+
+    movie: Movie | None = Relationship(back_populates="reviews")
 
 
 # 요청·응답
@@ -106,4 +133,56 @@ class MovieRead(MovieBase):
     id: int
     tmdb_id: int | None
     genres: list[str]
+    rating: float | None = Field(description="리뷰 감성 점수 평균 (0~10). 리뷰가 없으면 null")
+    review_count: int
     created_at: datetime
+
+
+class SentimentResult(SQLModel):
+    label: SentimentLabel
+    positive_prob: float = Field(description="긍정 확률 (0~1)")
+    score: float = Field(description="감성 점수 = 긍정 확률 × 10")
+    model_version: str
+
+
+class ReviewCreate(ReviewBase):
+    """리뷰 등록 요청. 미션 입력: 영화 선택(movie_id), 작성자 이름, 리뷰 내용."""
+
+    model_config = {
+        "json_schema_extra": {
+            "examples": [
+                {
+                    "movie_id": 1,
+                    "author_name": "영화광",
+                    "content": "배우들 연기가 미쳤고 마지막 20분은 소름이었어요",
+                }
+            ]
+        }
+    }
+
+    @field_validator("author_name", "content")
+    @classmethod
+    def _normalize_spaces(cls, value: str) -> str:
+        """연속 공백·줄바꿈을 공백 하나로 정리한다."""
+        return " ".join(value.split())
+
+
+class ReviewRead(SQLModel):
+    id: int
+    movie_id: int
+    movie_title: str | None
+    author_name: str
+    content: str
+    sentiment: SentimentResult
+    created_at: datetime
+
+
+class RatingRead(SQLModel):
+    movie_id: int
+    rating: float | None = Field(description="감성 점수 평균 (0~10)")
+    review_count: int
+    positive_ratio: float | None = Field(description="긍정 리뷰 비율 (0~1)")
+
+
+class SentimentRequest(SQLModel):
+    text: str = Field(min_length=1, max_length=1000)

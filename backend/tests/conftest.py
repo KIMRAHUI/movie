@@ -1,5 +1,5 @@
-"""테스트 공용 픽스처. 매 테스트마다 빈 메모리 DB로 새 앱을 만든다."""
-
+"""테스트 공용 픽스처. 매 테스트마다 빈 메모리 DB와 가짜 감성 분석기로 새 앱을 만든다."""
+from datetime import date
 from collections.abc import Iterator
 
 import pytest
@@ -7,10 +7,44 @@ from fastapi.testclient import TestClient
 
 from backend.app.db import build_engine
 from backend.app.main import create_app
+from backend.app.models import SentimentResult
+from backend.app.services.sentiment import CachedSentimentAnalyzer, to_result
+
+
+class FakeSentimentAnalyzer:
+    """'좋'이 들어가면 긍정(0.9), 아니면 부정(0.1). 테스트 결과를 예측 가능하게 만든다."""
+
+    model_version = "fake-v1"
+
+    def predict(self, text: str) -> SentimentResult:
+        return to_result(0.9 if "좋" in text else 0.1, self.model_version)
+
+class FakeCatalog:
+    """TMDB 대신 쓰는 가짜 영화 출처. 네트워크 없이 테스트한다."""
+
+    def search(self, query: str) -> list[TmdbSearchItem]:
+        return [TmdbSearchItem(tmdb_id=496243, title="기생충", release_date=date(2019, 5, 30))]
+
+    def get_movie(self, tmdb_id: int) -> MovieCreate:
+        if tmdb_id != 496243:
+            raise TmdbNotFoundError(str(tmdb_id))
+        return MovieCreate(
+            title="기생충",
+            release_date=date(2019, 5, 30),
+            director="봉준호",
+            genres=["드라마", "스릴러"],
+            tmdb_id=496243,
+        )
+
+@pytest.fixture
+def sentiment() -> CachedSentimentAnalyzer:
+    return CachedSentimentAnalyzer(FakeSentimentAnalyzer())
 
 
 @pytest.fixture
-def client() -> Iterator[TestClient]:
-    app = create_app(engine=build_engine("sqlite://"))
+def client(sentiment: CachedSentimentAnalyzer) -> Iterator[TestClient]:
+    app = create_app(engine=build_engine("sqlite://"), sentiment=sentiment)
     with TestClient(app) as test_client:  # with 를 써야 lifespan(테이블 생성)이 실행된다
         yield test_client
+
+
