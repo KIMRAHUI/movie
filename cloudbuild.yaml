@@ -1,0 +1,35 @@
+# main에 backend/ 변경이 push되면 Cloud Build가 이 순서로 실행한다:
+# 1) 도커 이미지 빌드 → 2) Artifact Registry에 push → 3) Cloud Run(cinemood-api)에 새 리비전 배포
+# 환경변수(SECRET_KEY, TMDB_API_KEY)는 서비스에 이미 저장돼 있어 여기서 다시 넘기지 않는다.
+steps:
+  - id: build
+    name: gcr.io/cloud-builders/docker
+    args:
+      - build
+      - -t
+      - ${_REGION}-docker.pkg.dev/$PROJECT_ID/${_REPO}/backend:$SHORT_SHA
+      - backend
+
+  - id: push
+    name: gcr.io/cloud-builders/docker
+    args:
+      - push
+      - ${_REGION}-docker.pkg.dev/$PROJECT_ID/${_REPO}/backend:$SHORT_SHA
+
+  - id: deploy
+    name: gcr.io/google.com/cloudsdktool/cloud-sdk
+    entrypoint: gcloud
+    args:
+      - run
+      - deploy
+      - ${_SERVICE}
+      - --image=${_REGION}-docker.pkg.dev/$PROJECT_ID/${_REPO}/backend:$SHORT_SHA
+      - --region=${_REGION}
+
+substitutions:
+  _REGION: asia-northeast3
+  _REPO: cinemood
+  _SERVICE: cinemood-api
+
+options:
+  logging: CLOUD_LOGGING_ONLY
