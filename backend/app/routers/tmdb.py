@@ -3,11 +3,11 @@
 import logging
 from typing import Annotated
 
-from fastapi import APIRouter, HTTPException, Query, status
+from fastapi import APIRouter, Depends, HTTPException, Query, status
 from sqlmodel import Session, select
 
 from backend.app.db import SessionDep
-from backend.app.deps import CatalogDep
+from backend.app.deps import CatalogDep, get_current_user
 from backend.app.models import BulkImportRequest, BulkImportResult, Movie, MovieRead
 from backend.app.routers.movies import create_movie
 from backend.app.services.tmdb import (
@@ -48,8 +48,10 @@ def search_tmdb(
     response_model=MovieRead,
     status_code=status.HTTP_201_CREATED,
     summary="TMDB 영화를 내 DB에 등록",
-    description="TMDB id로 상세 정보(감독·장르·포스터)를 가져와 영화로 등록합니다.",
+    description="TMDB id로 상세 정보(감독·장르·포스터)를 가져와 영화로 등록합니다(로그인 필요).",
+    dependencies=[Depends(get_current_user)],
     responses={
+        401: {"description": "로그인 필요"},
         404: {"description": "TMDB에 없는 영화"},
         409: {"description": "이미 등록된 영화"},
         502: {"description": "TMDB 호출 실패"},
@@ -74,8 +76,10 @@ def import_movie(tmdb_id: int, session: SessionDep, catalog: CatalogDep) -> Movi
     summary="TMDB 영화 여러 편 한 번에 가져오기",
     description="인기·평점·상영작 목록, 또는 장르별 인기 영화를 한꺼번에 등록합니다. "
     "이미 등록된 영화와 포스터가 없는 영화는 건너뛰고 다음 영화로 채웁니다. "
-    f"한 번에 새로 등록하는 영화는 최대 {MAX_TOTAL_IMPORT}편입니다.",
+    f"한 번에 새로 등록하는 영화는 최대 {MAX_TOTAL_IMPORT}편입니다. 로그인이 필요합니다.",
+    dependencies=[Depends(get_current_user)],
     responses={
+        401: {"description": "로그인 필요"},
         422: {"description": "알 수 없는 장르이거나 한 번에 가져올 수 있는 편수 초과"},
         502: {"description": "TMDB 호출 실패"},
         503: {"description": "TMDB 키 미설정"},

@@ -6,6 +6,7 @@ from pathlib import Path
 from pydantic_settings import BaseSettings, SettingsConfigDict
 
 BACKEND_DIR = Path(__file__).resolve().parent.parent
+DEFAULT_SECRET_KEY = "dev-only-secret-key-change-me-in-production"
 
 
 class Settings(BaseSettings):
@@ -24,6 +25,10 @@ class Settings(BaseSettings):
     duplicate_review_window_seconds: float = 60
     max_concurrent_inference: int = 4
     inference_wait_seconds: float = 2.0
+    secret_key: str = (
+        DEFAULT_SECRET_KEY  # 로그인 토큰 서명 키. 배포에서는 SECRET_KEY 환경 변수로 바꾼다
+    )
+    token_expire_hours: int = 12  # 로그인 토큰 유효 시간
     sentiment_model_dir: Path = BACKEND_DIR / "models" / "koelectra-nsmc"
 
 

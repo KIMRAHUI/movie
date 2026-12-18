@@ -8,7 +8,7 @@ from sqlalchemy import func
 from sqlmodel import Session, col, select
 
 from backend.app.db import SessionDep
-from backend.app.deps import DuplicateGuardDep, SentimentDep
+from backend.app.deps import CurrentUserDep, DuplicateGuardDep, SentimentDep
 from backend.app.models import (
     Movie,
     Review,
@@ -49,9 +49,11 @@ def to_review_read(review: Review, movie_title: str | None, comment_count: int =
     response_model=ReviewRead,
     status_code=status.HTTP_201_CREATED,
     summary="리뷰 등록 (감성분석 자동 실행)",
-    description="영화 ID, 작성자 이름, 리뷰 내용을 받아 저장합니다. "
+    description="영화 ID와 리뷰 내용을 받아 저장합니다. "
+    "로그인이 필요하고 작성자는 내 닉네임입니다. "
     "저장 전에 감성분석을 실행하고, 결과(긍정/중립/부정, 확률, 0~10점)를 함께 저장·반환합니다.",
     responses={
+        401: {"description": "로그인 필요"},
         404: {"description": "영화 없음"},
         409: {"description": "같은 리뷰를 짧은 시간 안에 다시 등록함 (연타 방지)"},
         429: {"description": "요청이 너무 많음 (Retry-After 헤더 참고)"},
@@ -63,13 +65,14 @@ def create_review(
     session: SessionDep,
     sentiment: SentimentDep,
     duplicates: DuplicateGuardDep,
+    user: CurrentUserDep,
 ) -> ReviewRead:
     movie = session.get(Movie, payload.movie_id)
     if movie is None:
         raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="영화를 찾을 수 없습니다")
 
     # 같은 영화에 같은 작성자가 같은 내용을 짧은 시간 안에 또 보내면 연타로 보고 거절한다
-    claim = (payload.movie_id, payload.author_name, normalize_text(payload.content))
+    claim = (payload.movie_id, user.nickname, normalize_text(payload.content))
     if duplicates is not None and not duplicates.claim(claim):
         raise HTTPException(
             status_code=status.HTTP_409_CONFLICT,
@@ -80,7 +83,7 @@ def create_review(
         result = sentiment.predict(payload.content)
         review = Review(
             movie_id=payload.movie_id,
-            author_name=payload.author_name,
+            author_name=user.nickname,
             content=payload.content,
             sentiment_label=result.label,
             positive_prob=result.positive_prob,
@@ -178,12 +181,20 @@ def get_review(review_id: int, session: SessionDep) -> ReviewRead:
     "/{review_id}",
     status_code=status.HTTP_204_NO_CONTENT,
     summary="특정 리뷰 삭제",
-    responses={404: {"description": "리뷰 없음"}},
+    responses={
+        401: {"description": "로그인 필요"},
+        403: {"description": "다른 사람이 쓴 리뷰"},
+        404: {"description": "리뷰 없음"},
+    },
 )
-def delete_review(review_id: int, session: SessionDep) -> None:
+def delete_review(review_id: int, session: SessionDep, user: CurrentUserDep) -> None:
     review = session.get(Review, review_id)
     if review is None:
         raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="리뷰를 찾을 수 없습니다")
+    if review.author_name != user.nickname:  # 닉네임은 가입 시 중복이 막혀 있어 작성자 구분에 쓴다
+        raise HTTPException(
+            status_code=status.HTTP_403_FORBIDDEN, detail="내가 쓴 리뷰만 삭제할 수 있습니다"
+        )
     session.delete(review)
     session.commit()
     logger.info("리뷰 삭제: id=%s", review_id)

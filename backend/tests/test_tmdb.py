@@ -5,6 +5,7 @@ from backend.app.db import build_engine
 from backend.app.main import create_app
 from backend.app.services.tmdb import TmdbClient, TmdbError, TmdbNotFoundError, TmdbSearchItem
 from backend.tests.conftest import FakeCatalog
+from backend.tests.helpers import auth_headers
 
 
 def test_검색_결과를_돌려준다(client: TestClient) -> None:
@@ -129,6 +130,7 @@ def test_TMDB_목록을_못_받으면_502() -> None:
 
     app = create_app(engine=build_engine("sqlite://"), catalog=BrokenCatalog())
     with TestClient(app) as broken:
+        broken.headers.update(auth_headers(broken, "테스터"))
         response = broken.post(BULK, json={"count": 3})
 
     assert response.status_code == 502
