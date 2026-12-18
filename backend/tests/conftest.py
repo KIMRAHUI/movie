@@ -25,18 +25,47 @@ class FakeSentimentAnalyzer:
 class FakeCatalog:
     """TMDB 대신 쓰는 가짜 영화 출처. 네트워크 없이 테스트한다."""
 
+    PAGE_SIZE = 5
+
     def search(self, query: str) -> list[TmdbSearchItem]:
         return [TmdbSearchItem(tmdb_id=496243, title="기생충", release_date=date(2019, 5, 30))]
 
+    def discover(
+        self, category: str, genre: str | None = None, page: int = 1
+    ) -> list[TmdbSearchItem]:
+        """그룹(장르 또는 카테고리)마다 겹치지 않는 id를 한 페이지에 5편씩 돌려준다."""
+        base = sum(ord(char) for char in (genre or category)) * 100 + (page - 1) * self.PAGE_SIZE
+        return [
+            TmdbSearchItem(
+                tmdb_id=base + offset,
+                title=f"{genre or category} {base + offset}",
+                release_date=date(2020, 1, 1),
+                poster_url="https://image.tmdb.org/t/p/w500/fake.jpg",
+            )
+            for offset in range(self.PAGE_SIZE)
+        ]
+
+    def get_trailer(self, tmdb_id: int) -> str | None:
+        return "https://www.youtube.com/watch?v=abc123" if tmdb_id == 496243 else None
+
     def get_movie(self, tmdb_id: int) -> MovieCreate:
-        if tmdb_id != 496243:
+        if tmdb_id == 496243:
+            return MovieCreate(
+                title="기생충",
+                release_date=date(2019, 5, 30),
+                director="봉준호",
+                genres=["드라마", "스릴러"],
+                tmdb_id=496243,
+            )
+        if tmdb_id < 1000:
             raise TmdbNotFoundError(str(tmdb_id))
         return MovieCreate(
-            title="기생충",
-            release_date=date(2019, 5, 30),
-            director="봉준호",
-            genres=["드라마", "스릴러"],
-            tmdb_id=496243,
+            title=f"영화 {tmdb_id}",
+            release_date=date(2020, 1, 1),
+            director="감독",
+            genres=["드라마"],
+            poster_url="https://image.tmdb.org/t/p/w500/fake.jpg",
+            tmdb_id=tmdb_id,
         )
 
 

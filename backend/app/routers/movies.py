@@ -3,7 +3,7 @@
 import logging
 from typing import Annotated, Literal
 
-from fastapi import APIRouter, HTTPException, Query, status
+from fastapi import APIRouter, HTTPException, Query, Request, status
 from sqlalchemy import func
 from sqlmodel import Session, col, select
 
@@ -18,8 +18,12 @@ from backend.app.models import (
     Review,
     ReviewRead,
     SentimentLabel,
+    SimilarMovieRead,
+    TrailerRead,
 )
 from backend.app.routers.reviews import to_review_read
+from backend.app.services.similarity import MovieFeatures, rank_similar
+from backend.app.services.tmdb import MovieCatalog, TmdbError
 
 logger = logging.getLogger(__name__)
 
@@ -108,14 +112,16 @@ def create_movie(payload: MovieCreate, session: SessionDep) -> MovieRead:
     "",
     response_model=list[MovieRead],
     summary="전체 영화 조회",
-    description="영화 목록과 평균 평점을 돌려줍니다. 제목 검색(q), 장르 필터, "
-    "정렬(latest: 최근 등록순, rating: 평점 높은 순)을 지원합니다.",
+    description="영화 목록과 평균 평점을 돌려줍니다. 제목 검색(q), 장르 필터, 정렬을 지원합니다. "
+    "정렬: latest(최근 등록순), rating(평점 높은 순), popular(리뷰 많은 순, 같으면 평점 높은 순).",
 )
 def list_movies(
     session: SessionDep,
     q: Annotated[str | None, Query(description="제목 검색어 (부분 일치)")] = None,
     genre: Annotated[str | None, Query(description="장르 이름 (정확히 일치)")] = None,
-    sort: Annotated[Literal["latest", "rating"], Query(description="정렬 기준")] = "latest",
+    sort: Annotated[
+        Literal["latest", "rating", "popular"], Query(description="정렬 기준")
+    ] = "latest",
     skip: Annotated[int, Query(ge=0)] = 0,
     limit: Annotated[int, Query(ge=1, le=100)] = 50,
 ) -> list[MovieRead]:
@@ -133,6 +139,9 @@ def list_movies(
     if sort == "rating":
         # 평점 없는 영화는 뒤로 (영화 수가 수백 편 수준이라 메모리 정렬로 충분)
         results.sort(key=lambda m: (m.rating is None, -(m.rating or 0)))
+    elif sort == "popular":
+        # 인기 = 리뷰가 많은 순. 리뷰 수가 같으면 평점이 높은 영화를 앞에 둔다
+        results.sort(key=lambda m: (-m.review_count, -(m.rating or 0)))
     return results[skip : skip + limit]
 
 
@@ -207,3 +216,57 @@ def get_movie_rating(movie_id: int, session: SessionDep) -> RatingRead:
         review_count=stats[1],
         positive_ratio=round(positive / len(labels), 3),
     )
+
+
+@router.get(
+    "/{movie_id}/trailer",
+    response_model=TrailerRead,
+    summary="영화 예고편 조회",
+    description="TMDB에서 예고편(유튜브) 주소를 찾아 돌려줍니다. 직접 등록한 영화이거나 "
+    "TMDB 키가 없거나 예고편이 없으면 url이 null입니다.",
+    responses={404: {"description": "영화 없음"}, 502: {"description": "TMDB 호출 실패"}},
+)
+def get_movie_trailer(movie_id: int, session: SessionDep, request: Request) -> TrailerRead:
+    movie = get_movie_or_404(session, movie_id)
+    catalog: MovieCatalog | None = request.app.state.tmdb
+    if movie.tmdb_id is None or catalog is None:
+        return TrailerRead(url=None)
+    try:
+        return TrailerRead(url=catalog.get_trailer(movie.tmdb_id))
+    except TmdbError as exc:
+        raise HTTPException(status.HTTP_502_BAD_GATEWAY, detail=str(exc)) from exc
+
+
+@router.get(
+    "/{movie_id}/similar",
+    response_model=list[SimilarMovieRead],
+    summary="비슷한 영화 추천",
+    description="같은 장르가 많고, 줄거리가 비슷하고, 감독이 같은 영화일수록 점수가 높습니다 "
+    "(장르 0.5 + 줄거리 0.4 + 감독 0.1). 비슷한 영화가 없으면 빈 목록입니다.",
+    responses={404: {"description": "영화 없음"}},
+)
+def get_similar_movies(
+    movie_id: int,
+    session: SessionDep,
+    limit: Annotated[int, Query(ge=1, le=20)] = 6,
+) -> list[SimilarMovieRead]:
+    target = get_movie_or_404(session, movie_id)
+    movies = {m.id: m for m in session.exec(select(Movie)).all() if m.id is not None}
+
+    def features(movie: Movie) -> MovieFeatures:
+        assert movie.id is not None
+        return MovieFeatures(
+            id=movie.id,
+            genres=frozenset(genre.name for genre in movie.genres),
+            director=movie.director,
+            overview=movie.overview,
+        )
+
+    ranked = rank_similar(features(target), [features(m) for m in movies.values()], limit)
+    stats = rating_stats(session, [found for found, _ in ranked])
+    return [
+        SimilarMovieRead(
+            **to_movie_read(movies[found], stats.get(found)).model_dump(), similarity=score
+        )
+        for found, score in ranked
+    ]

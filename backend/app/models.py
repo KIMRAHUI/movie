@@ -2,6 +2,7 @@
 
 from datetime import UTC, date, datetime
 from enum import StrEnum
+from typing import Literal
 
 from pydantic import field_validator
 from sqlmodel import Field, Relationship, SQLModel
@@ -76,6 +77,35 @@ class Review(ReviewBase, table=True):
     created_at: datetime = Field(default_factory=utcnow, index=True)
 
     movie: Movie | None = Relationship(back_populates="reviews")
+    comments: list["ReviewComment"] = Relationship(
+        back_populates="review",
+        cascade_delete=True,
+        passive_deletes=True,  # 대댓글은 DB의 ON DELETE CASCADE가 함께 지운다
+    )
+
+
+class ReviewComment(SQLModel, table=True):
+    """리뷰 댓글. parent_id가 비어 있으면 댓글, 있으면 그 댓글에 단 대댓글(깊이는 한 단계)."""
+
+    __tablename__ = "review_comments"
+
+    id: int | None = Field(default=None, primary_key=True)
+    review_id: int = Field(foreign_key="reviews.id", index=True, ondelete="CASCADE")
+    parent_id: int | None = Field(
+        default=None, foreign_key="review_comments.id", index=True, ondelete="CASCADE"
+    )
+    author_name: str = Field(min_length=1, max_length=50)
+    owner_id: str = Field(
+        max_length=64, index=True
+    )  # 작성한 사용자(X-Client-Id). 응답에 내보내지 않는다
+    content: str = Field(min_length=1, max_length=500)
+    is_deleted: bool = Field(
+        default=False
+    )  # 대댓글이 달린 댓글은 지우지 않고 '삭제된 댓글'로 남긴다
+    created_at: datetime = Field(default_factory=utcnow, index=True)
+    updated_at: datetime | None = None
+
+    review: Review | None = Relationship(back_populates="comments")
 
 
 # 요청·응답
@@ -138,6 +168,41 @@ class MovieRead(MovieBase):
     created_at: datetime
 
 
+class SimilarMovieRead(MovieRead):
+    similarity: float = Field(description="비슷한 정도 (0~1). 장르·줄거리·감독을 합쳐 계산")
+
+
+class BulkImportRequest(SQLModel):
+    """TMDB에서 영화를 여러 편 가져오는 요청."""
+
+    category: Literal["popular", "top_rated", "now_playing"] = Field(
+        default="popular", description="인기 / 평점 높은 순 / 현재 상영작 (genres가 있으면 무시)"
+    )
+    genres: list[str] = Field(
+        default_factory=list,
+        max_length=5,
+        description="장르 이름(예: 액션). 주면 장르마다 인기 영화를 가져온다",
+    )
+    count: int = Field(
+        default=10, ge=1, le=20, description="그룹(카테고리 또는 장르)마다 새로 등록할 편수"
+    )
+
+
+class BulkImportResult(SQLModel):
+    imported: list[MovieRead]
+    skipped: int = Field(description="이미 등록됐거나 포스터가 없어 건너뛴 영화 수")
+    failed: int = Field(description="상세 정보를 못 받아 실패한 영화 수")
+
+
+class TrailerRead(SQLModel):
+    url: str | None = Field(description="예고편 유튜브 주소. 없으면 null")
+
+
+class GenreRead(SQLModel):
+    name: str
+    movie_count: int = Field(description="이 장르에 속한 영화 수")
+
+
 class SentimentResult(SQLModel):
     label: SentimentLabel
     positive_prob: float = Field(description="긍정 확률 (0~1)")
@@ -169,12 +234,48 @@ class ReviewCreate(ReviewBase):
 
 class ReviewRead(SQLModel):
     id: int
+    comment_count: int = Field(default=0, description="삭제되지 않은 댓글·대댓글 수")
     movie_id: int
     movie_title: str | None
     author_name: str
     content: str
     sentiment: SentimentResult
     created_at: datetime
+
+
+class CommentCreate(SQLModel):
+    """댓글 등록 요청. parent_id를 주면 그 댓글에 대한 대댓글이 된다."""
+
+    author_name: str = Field(min_length=1, max_length=50)
+    content: str = Field(min_length=1, max_length=500)
+    parent_id: int | None = Field(default=None, description="대댓글이면 부모 댓글 ID")
+
+    @field_validator("author_name", "content")
+    @classmethod
+    def _normalize_spaces(cls, value: str) -> str:
+        return " ".join(value.split())
+
+
+class CommentUpdate(SQLModel):
+    content: str = Field(min_length=1, max_length=500)
+
+    @field_validator("content")
+    @classmethod
+    def _normalize_spaces(cls, value: str) -> str:
+        return " ".join(value.split())
+
+
+class CommentRead(SQLModel):
+    id: int
+    review_id: int
+    parent_id: int | None
+    author_name: str
+    content: str
+    is_deleted: bool
+    is_mine: bool = Field(description="요청한 사용자가 쓴 댓글인지 (수정·삭제 가능 여부)")
+    created_at: datetime
+    updated_at: datetime | None
+    replies: list["CommentRead"] = Field(default_factory=list, description="대댓글 (작성순)")
 
 
 class RatingRead(SQLModel):

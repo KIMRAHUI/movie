@@ -16,6 +16,7 @@ dependencies = [
     "onnxruntime>=1.32.0",
     "pydantic-settings>=2.16.4",
     "sqlmodel>=0.0.51",
+    "streamlit>=1.68.0",
     "tokenizers>=0.22,<0.24",
     "uvicorn[standard]>=0.58.0",
 ]
@@ -40,7 +41,7 @@ package = false   # 설치용 패키지가 아니라 앱 프로젝트
 
 [tool.pytest.ini_options]
 pythonpath = ["."]            # backend.app... 형태로 import 가능하게
-testpaths = ["backend/tests"]
+testpaths = ["backend/tests","frontend/tests"]
 addopts = "-q"                # 결과를 간결하게
 log_level = "INFO"            # 테스트에서 INFO 로그까지 잡기
 
@@ -52,6 +53,11 @@ target-version = "py312"
 # E/F 기본 오류, I import 정렬, UP 최신 문법, B 버그 패턴, SIM 단순화,
 # G/LOG 로깅 규칙 (logger에 f-string 금지 등)
 select = ["E", "F", "I", "UP", "B", "SIM", "G", "LOG"]
+
+[tool.ruff.lint.per-file-ignores]
+# 저장소 루트를 sys.path에 넣은 다음에 import해야 해서 import가 코드 뒤에 온다
+"frontend/app.py" = ["E402"]
+
 
 [tool.mypy]
 python_version = "3.12"
