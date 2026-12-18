@@ -1,0 +1,12 @@
+__pycache__/
+*.py[oc]
+.pytest_cache/
+.mypy_cache/
+.ruff_cache/
+.env
+*.db
+tests/
+scripts/
+data/
+# 변환 전 fp32 모델은 이미지에 넣지 않는다 (int8만 사용)
+models/**/*.fp32.onnx*
