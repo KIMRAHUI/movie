@@ -1,0 +1,172 @@
+"""Streamlit AppTest로 페이지를 실제로 실행해 본다. 백엔드는 진짜 FastAPI 앱이다."""
+
+from streamlit.testing.v1 import AppTest
+
+from frontend.api import CineMoodApi
+
+LIST_PAGE = "from frontend.views import movie_list\nmovie_list.render()"
+ADD_PAGE = "from frontend.views import movie_add\nmovie_add.render()"
+
+
+def run_page(script: str, api: CineMoodApi) -> AppTest:
+    app = AppTest.from_string(script)
+    app.session_state["api"] = api  # 진짜 백엔드에 연결된 클라이언트를 세션에 넣는다
+    return app.run()
+
+
+def add_reviewed_movie(api: CineMoodApi, title: str, genres: list[str], reviews: int) -> int:
+    movie = api.create_movie({"title": title, "release_date": "2019-05-30", "genres": genres})
+    for number in range(reviews):
+        api.create_review(movie["id"], "민수", f"{title} {number}번째 리뷰 정말 좋았어요")
+    return movie["id"]
+
+
+def subheaders(app: AppTest) -> list[str]:
+    return [sub.value for sub in app.subheader]
+
+
+def test_list_page_shows_empty_message(api: CineMoodApi) -> None:
+    app = run_page(LIST_PAGE, api)
+
+    assert not app.exception
+    assert subheaders(app) == []  # 영화가 없으면 줄도 없다
+
+
+def test_home_shows_recent_popular_and_genre_rows(api: CineMoodApi) -> None:
+    add_reviewed_movie(api, "기생충", ["드라마", "스릴러"], reviews=2)
+    add_reviewed_movie(api, "인터스텔라", ["SF", "드라마"], reviews=0)
+
+    app = run_page(LIST_PAGE, api)
+
+    assert not app.exception
+    assert subheaders(app) == ["최근 등록", "인기", "드라마", "SF", "스릴러"]
+    texts = [md.value for md in app.markdown]
+    assert "**기생충**" in texts
+    captions = [caption.value for caption in app.caption]
+    assert "리뷰 온도 90° · 2개" in captions
+    assert "아직 리뷰가 없어요" in captions  # 인터스텔라
+
+
+def test_home_hides_popular_row_when_nobody_reviewed(api: CineMoodApi) -> None:
+    add_reviewed_movie(api, "인터스텔라", ["SF"], reviews=0)
+
+    app = run_page(LIST_PAGE, api)
+
+    assert subheaders(app) == ["최근 등록", "SF"]
+
+
+def test_search_switches_to_grid_with_matches_only(api: CineMoodApi) -> None:
+    add_reviewed_movie(api, "기생충", ["드라마"], reviews=1)
+    add_reviewed_movie(api, "인터스텔라", ["SF"], reviews=1)
+    app = run_page(LIST_PAGE, api)
+
+    app.text_input(key="list_query").input("인터")
+    app.run()
+
+    titles = [md.value for md in app.markdown if md.value.startswith("**")]
+    assert titles == ["**인터스텔라**"]
+    assert subheaders(app) == []
+    assert any("총 1편" in caption.value for caption in app.caption)
+
+
+def test_all_view_sorts_by_popularity(api: CineMoodApi) -> None:
+    add_reviewed_movie(api, "조용한 영화", ["드라마"], reviews=1)
+    add_reviewed_movie(api, "인기 영화", ["드라마"], reviews=3)
+    app = run_page(LIST_PAGE, api)
+
+    app.radio(key="list_mode").set_value("전체 보기")
+    app.run()
+    app.selectbox(key="list_sort").select("인기순")
+    app.run()
+
+    titles = [md.value for md in app.markdown if md.value.startswith("**")]
+    assert titles == ["**인기 영화**", "**조용한 영화**"]
+
+
+def test_add_page_registers_movie_from_form(api: CineMoodApi) -> None:
+    app = run_page(ADD_PAGE, api)
+
+    app.text_input(key="form_title").input("인터스텔라")
+    app.text_input(key="form_director").input("크리스토퍼 놀란")
+    app.multiselect(key="form_genres").select("SF")
+    app.button[0].click()
+    app.run()
+
+    assert not app.exception
+    assert [movie["title"] for movie in api.list_movies()] == ["인터스텔라"]
+    assert any("등록했습니다" in success.value for success in app.success)
+
+
+def test_add_page_requires_title(api: CineMoodApi) -> None:
+    app = run_page(ADD_PAGE, api)
+
+    app.button[0].click()
+    app.run()
+
+    assert any("제목을 입력해 주세요" in error.value for error in app.error)
+    assert api.list_movies() == []
+
+
+def test_add_page_imports_from_tmdb(api: CineMoodApi) -> None:
+    app = run_page(ADD_PAGE, api)
+
+    app.text_input(key="tmdb_query").input("기생충")
+    next(b for b in app.button if b.label == "TMDB에서 검색").click()
+    app.run()
+    app.button(key="import_496243").click()
+    app.run()
+
+    assert not app.exception
+    assert [movie["title"] for movie in api.list_movies()] == ["기생충"]
+
+
+def test_add_page_shows_duplicate_import_error(api: CineMoodApi) -> None:
+    app = run_page(ADD_PAGE, api)
+    app.text_input(key="tmdb_query").input("기생충")
+    next(b for b in app.button if b.label == "TMDB에서 검색").click()
+    app.run()
+    app.button(key="import_496243").click()
+    app.run()
+
+    app.button(key="import_496243").click()
+    app.run()
+
+    assert any("이미 등록된 영화입니다" in error.value for error in app.error)
+
+
+def test_bulk_import_registers_movies_and_reports_counts(api: CineMoodApi) -> None:
+    app = run_page(ADD_PAGE, api)
+    app.slider(key="bulk_count").set_value(3)
+
+    next(button for button in app.button if button.label == "가져오기").click()
+    app = app.run()
+
+    assert not app.exception
+    assert any("3편을 등록했어요" in success.value for success in app.success)
+    assert len(api.list_movies()) == 3
+
+
+def test_detail_opens_from_card_and_back_button_returns_to_list(api: CineMoodApi) -> None:
+    movie_id = add_reviewed_movie(api, "기생충", ["드라마"], reviews=1)
+    app = run_page(LIST_PAGE, api)
+
+    app.button(key=f"recent_{movie_id}").click()
+    app.run()
+
+    assert app.query_params["movie"] == str(movie_id)
+    assert [h.value for h in app.subheader][0] == "기생충"
+
+    app.button(key="detail_back").click()
+    app.run()
+
+    assert "movie" not in app.query_params
+    assert subheaders(app)[0] == "최근 등록"
+
+
+def test_movie_without_poster_gets_placeholder_image(api: CineMoodApi) -> None:
+    api.create_movie({"title": "포스터 없는 영화"})
+
+    app = run_page(LIST_PAGE, api)
+
+    assert not app.exception
+    assert len(app.get("imgs")) >= 1 or len(app.get("image")) >= 1
