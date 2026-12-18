@@ -1,0 +1,3 @@
+# Streamlit Community Cloud가 이 파일을 보고 설치한다
+streamlit>=1.68.0
+httpx>=0.29.0
