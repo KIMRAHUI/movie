@@ -9,6 +9,7 @@ sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 
 import streamlit as st  # noqa: E402
 
+from frontend import auth  # noqa: E402
 from frontend.session import keep_client_id, show_backend_status  # noqa: E402
 from frontend.views import movie_add, movie_list, reviews  # noqa: E402
 
@@ -18,6 +19,9 @@ with st.sidebar:
     st.header("CineMood")
 show_backend_status()
 keep_client_id()
+auth.restore_login()
+auth.render_sidebar()
+auth.apply_cookie_op()
 
 navigation = st.navigation(
     [

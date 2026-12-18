@@ -2,6 +2,7 @@
 
 import streamlit as st
 
+from frontend import auth
 from frontend.api import ApiError, Movie, Review
 from frontend.format import SENTIMENT_LABELS, escape_markdown, format_datetime, format_sentiment
 from frontend.session import get_api
@@ -21,6 +22,10 @@ def show_sentiment_result(review: Review) -> None:
 
 
 def render_form(movies: list[Movie]) -> None:
+    user = auth.current_user()
+    if user is None:
+        auth.login_notice("리뷰는 로그인한 사람만 쓸 수 있어요.")
+        return
     with st.form("review_form", clear_on_submit=True):
         movie = st.selectbox(
             "영화 선택",
@@ -28,22 +33,23 @@ def render_form(movies: list[Movie]) -> None:
             format_func=lambda item: f"{item['title']} (ID {item['id']})",
             key="review_movie",
         )
-        author = st.text_input("작성자 이름", key="review_author", max_chars=50)
-        content = st.text_area("리뷰 내용", key="review_content", max_chars=1000)
+        content = st.text_area(
+            f"리뷰 내용 · 작성자 {user['nickname']}", key="review_content", max_chars=1000
+        )
         submitted = st.form_submit_button("리뷰 등록", type="primary")
 
     if not submitted:
         return
-    if movie is None or not author.strip():
-        st.error("영화와 작성자 이름을 입력해 주세요.")
+    if movie is None:
+        st.error("영화를 선택해 주세요.")
         return
     if len(content.strip()) < MIN_CONTENT_LENGTH:
         st.error(f"리뷰는 {MIN_CONTENT_LENGTH}자 이상 써 주세요.")
         return
     try:
-        review = get_api().create_review(movie["id"], author.strip(), content.strip())
+        review = get_api().create_review(movie["id"], content.strip())
     except ApiError as exc:
-        st.error(str(exc))
+        st.error(auth.error_text(exc))
         return
     show_sentiment_result(review)
 

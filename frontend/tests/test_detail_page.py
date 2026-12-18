@@ -3,20 +3,20 @@
 from streamlit.testing.v1 import AppTest
 
 from frontend.api import CineMoodApi
-from frontend.tests.conftest import ApiFactory
+from frontend.tests.conftest import ApiFactory, attach
 
 
 def open_detail(api: CineMoodApi, movie_id: int) -> AppTest:
     app = AppTest.from_string(
         f"from frontend.views import movie_detail\nmovie_detail.render({movie_id})"
     )
-    app.session_state["api"] = api
+    attach(app, api)
     return app.run()
 
 
 def setup_review(api: CineMoodApi) -> tuple[int, int]:
     movie = api.create_movie({"title": "기생충", "release_date": "2019-05-30"})
-    review = api.create_review(movie["id"], "민수", "반전이 대단한 영화였어요")
+    review = api.create_review(movie["id"], "반전이 대단한 영화였어요")
     return movie["id"], review["id"]
 
 
@@ -45,8 +45,8 @@ def test_comment_and_reply_are_shown_nested_and_replies_have_no_reply_button(
     api: CineMoodApi,
 ) -> None:
     movie_id, review_id = setup_review(api)
-    parent = api.create_comment(review_id, "영희", "저도 봤어요")
-    api.create_comment(review_id, "철수", "저도요", parent["id"])
+    parent = api.create_comment(review_id, "저도 봤어요")
+    api.create_comment(review_id, "저도요", parent["id"])
 
     app = open_detail(api, movie_id)
 
@@ -66,21 +66,21 @@ def test_comment_and_reply_are_shown_nested_and_replies_have_no_reply_button(
 
 def test_only_my_comments_have_edit_and_delete(api: CineMoodApi, make_api: ApiFactory) -> None:
     movie_id, review_id = setup_review(api)
-    other = make_api("someone-else")
-    mine = api.create_comment(review_id, "나", "내 댓글")
-    theirs = other.create_comment(review_id, "남", "남의 댓글")
+    other = make_api("남계정")
+    mine = api.create_comment(review_id, "내 댓글")
+    theirs = other.create_comment(review_id, "남의 댓글")
 
     app = open_comments(open_detail(api, movie_id), review_id)
 
     delete_keys = [b.key for b in app.button if b.key and b.key.startswith("del_")]
     assert delete_keys == [f"del_{mine['id']}"]
     assert f"del_{theirs['id']}" not in delete_keys
-    assert popover_labels(app) == ["답글", "답글", "댓글 쓰기", "수정"]
+    assert popover_labels(app) == ["답글", "답글", "댓글 쓰기", "수정", "신고"]
 
 
 def test_delete_button_removes_my_comment(api: CineMoodApi) -> None:
     movie_id, review_id = setup_review(api)
-    mine = api.create_comment(review_id, "나", "지울 댓글")
+    mine = api.create_comment(review_id, "지울 댓글")
     app = open_comments(open_detail(api, movie_id), review_id)
 
     app.button(key=f"del_{mine['id']}").click()
@@ -90,19 +90,17 @@ def test_delete_button_removes_my_comment(api: CineMoodApi) -> None:
     assert api.list_comments(review_id) == []
 
 
-def test_writing_a_comment_posts_it_with_the_remembered_name(api: CineMoodApi) -> None:
+def test_writing_a_comment_posts_it_under_my_nickname(api: CineMoodApi) -> None:
     movie_id, review_id = setup_review(api)
     app = open_detail(api, movie_id)
 
-    app.text_input(key=f"nc_a_{review_id}").input("지민")
     app.text_area(key=f"nc_c_{review_id}").input("새 댓글")
     next(b for b in app.button if b.label == "댓글 등록").click()
     app.run()
 
     assert not app.exception
     comments = api.list_comments(review_id)
-    assert [(c["author_name"], c["content"]) for c in comments] == [("지민", "새 댓글")]
-    assert app.session_state["comment_author"] == "지민"
+    assert [(c["author_name"], c["content"]) for c in comments] == [("테스터", "새 댓글")]
     # 방금 쓴 댓글이 바로 보이도록 목록이 펼쳐진다
     assert "새 댓글" in [md.value for md in app.markdown]
 
@@ -111,8 +109,8 @@ def test_deleted_parent_shows_placeholder_and_keeps_replies(
     api: CineMoodApi, make_api: ApiFactory
 ) -> None:
     movie_id, review_id = setup_review(api)
-    parent = api.create_comment(review_id, "나", "곧 지울 댓글")
-    make_api("someone-else").create_comment(review_id, "남", "남긴 답글", parent["id"])
+    parent = api.create_comment(review_id, "곧 지울 댓글")
+    make_api("남계정").create_comment(review_id, "남긴 답글", parent["id"])
     api.delete_comment(parent["id"])
 
     app = open_comments(open_detail(api, movie_id), review_id)
@@ -128,14 +126,13 @@ def test_review_form_on_detail_page_posts_to_this_movie_and_shows_sentiment(
     movie_id, _ = setup_review(api)
     app = open_detail(api, movie_id)
 
-    app.text_input(key="dr_author").input("지민")
     app.text_area(key="dr_content").input("끝까지 몰입해서 봤어요 최고예요")
     next(b for b in app.button if b.label == "리뷰 등록").click()
     app.run()
 
     assert not app.exception
     reviews = api.list_reviews(movie_id=movie_id)
-    assert [r["author_name"] for r in reviews] == ["지민", "민수"]
+    assert [r["author_name"] for r in reviews] == ["테스터", "테스터"]
     assert any("감성분석이 끝났어요" in success.value for success in app.success)
     assert [s.value for s in app.subheader] == ["기생충", "리뷰 2개", "리뷰 쓰기"]
 
@@ -144,7 +141,6 @@ def test_review_form_rejects_too_short_content(api: CineMoodApi) -> None:
     movie_id, _ = setup_review(api)
     app = open_detail(api, movie_id)
 
-    app.text_input(key="dr_author").input("지민")
     app.text_area(key="dr_content").input("짧")
     next(b for b in app.button if b.label == "리뷰 등록").click()
     app.run()
@@ -179,11 +175,11 @@ def test_replies_are_grouped_under_their_comment_and_collapse_after_three(
     api: CineMoodApi,
 ) -> None:
     movie_id, review_id = setup_review(api)
-    first = api.create_comment(review_id, "영희", "첫 댓글")
-    second = api.create_comment(review_id, "철수", "둘째 댓글")
+    first = api.create_comment(review_id, "첫 댓글")
+    second = api.create_comment(review_id, "둘째 댓글")
     for number in range(5):
-        api.create_comment(review_id, "답변자", f"첫 댓글 답글 {number}", first["id"])
-    api.create_comment(review_id, "답변자", "둘째 댓글 답글", second["id"])
+        api.create_comment(review_id, f"첫 댓글 답글 {number}", first["id"])
+    api.create_comment(review_id, "둘째 댓글 답글", second["id"])
 
     app = open_comments(open_detail(api, movie_id), review_id)
 
@@ -208,7 +204,7 @@ def test_replies_are_grouped_under_their_comment_and_collapse_after_three(
 def test_comments_collapse_after_five_with_more_button(api: CineMoodApi) -> None:
     movie_id, review_id = setup_review(api)
     for number in range(7):
-        api.create_comment(review_id, "영희", f"댓글 {number}")
+        api.create_comment(review_id, f"댓글 {number}")
 
     app = open_comments(open_detail(api, movie_id), review_id)
 
@@ -219,10 +215,9 @@ def test_comments_collapse_after_five_with_more_button(api: CineMoodApi) -> None
 
 def test_new_reply_is_posted_under_its_parent(api: CineMoodApi) -> None:
     movie_id, review_id = setup_review(api)
-    parent = api.create_comment(review_id, "영희", "부모 댓글")
+    parent = api.create_comment(review_id, "부모 댓글")
     app = open_comments(open_detail(api, movie_id), review_id)
 
-    app.text_input(key=f"reply_{parent['id']}_a").input("철수")
     app.text_area(key=f"reply_{parent['id']}_c").input("부모에게 답글")
     next(b for b in app.button if b.label == "답글 등록").click()
     app.run()
@@ -275,7 +270,7 @@ def test_rating_and_review_count_are_badges(api: CineMoodApi) -> None:
 
 def add_reviews(api: CineMoodApi, movie_id: int, count: int) -> list[int]:
     return [
-        api.create_review(movie_id, "철수", f"{number}번째 리뷰 내용입니다")["id"]
+        api.create_review(movie_id, f"{number}번째 리뷰 내용입니다")["id"]
         for number in range(count)
     ]
 
@@ -317,7 +312,7 @@ def test_sort_by_comments_puts_most_commented_review_first_and_resets_page(
 ) -> None:
     movie = api.create_movie({"title": "정렬 영화"})
     ids = add_reviews(api, movie["id"], 7)
-    api.create_comment(ids[0], "영희", "가장 오래된 리뷰에 댓글")  # 0번째 리뷰만 댓글 있음
+    api.create_comment(ids[0], "가장 오래된 리뷰에 댓글")  # 0번째 리뷰만 댓글 있음
     app = open_detail(api, movie["id"])
     app.button(key="rp_2").click()
     app.run()
@@ -336,7 +331,6 @@ def test_posting_a_review_returns_to_newest_first_page_one(api: CineMoodApi) -> 
     app.button(key="rp_2").click()
     app.run()
 
-    app.text_input(key="dr_author").input("지민")
     app.text_area(key="dr_content").input("방금 쓴 새로운 리뷰입니다")
     next(b for b in app.button if b.label == "리뷰 등록").click()
     app.run()
@@ -365,3 +359,50 @@ def test_no_similar_row_when_nothing_is_close(api: CineMoodApi) -> None:
     app = open_detail(api, only["id"])
 
     assert not any(md.value.startswith("**비슷한 영화**") for md in app.markdown)
+
+
+def test_anonymous_visitor_sees_login_notices_instead_of_forms(
+    api: CineMoodApi, anonymous_api: CineMoodApi
+) -> None:
+    movie_id, review_id = setup_review(api)
+
+    app = open_comments(open_detail(anonymous_api, movie_id), review_id)
+
+    assert not app.exception
+    assert "dr_content" not in [t.key for t in app.text_area]  # 리뷰 폼이 없다
+    captions = [c.value for c in app.caption]
+    assert any("리뷰는 로그인한 사람만" in text for text in captions)
+    assert not [b for b in app.button if b.label == "리뷰 등록"]
+    assert "신고" not in popover_labels(app)  # 신고는 로그인해야 한다
+
+
+def test_other_peoples_comment_can_be_reported_and_marked_reported(
+    api: CineMoodApi, make_api: ApiFactory
+) -> None:
+    movie_id, review_id = setup_review(api)
+    theirs = make_api("남계정").create_comment(review_id, "문제 있는 댓글")
+    app = open_comments(open_detail(api, movie_id), review_id)
+
+    app.button(key=f"report_{theirs['id']}").click()
+    app.run()
+
+    assert not app.exception
+    assert api.list_comments(review_id)[0]["reported_by_me"] is True
+    assert ":material/flag: 신고함" in [c.value for c in app.caption]
+    assert f"report_{theirs['id']}" not in [b.key for b in app.button]
+
+
+def test_comment_removed_by_reports_shows_notice_text_and_keeps_reply(
+    api: CineMoodApi, make_api: ApiFactory
+) -> None:
+    movie_id, review_id = setup_review(api)
+    parent = make_api("남계정").create_comment(review_id, "문제 댓글")
+    api.create_comment(review_id, "남은 답글", parent["id"])
+    for number in range(3):
+        make_api(f"신고자{number}").report_comment(parent["id"])
+
+    app = open_comments(open_detail(api, movie_id), review_id)
+
+    assert not app.exception
+    assert "신고로 삭제된 댓글입니다" in [c.value for c in app.caption]
+    assert "남은 답글" in [md.value for md in app.markdown]

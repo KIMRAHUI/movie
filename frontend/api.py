@@ -59,6 +59,22 @@ class Review(TypedDict):
     created_at: str
 
 
+class User(TypedDict):
+    id: int
+    nickname: str
+
+
+class AuthResult(TypedDict):
+    access_token: str
+    token_type: str
+    user: User
+
+
+class ReportResult(TypedDict):
+    report_count: int
+    removed: bool
+
+
 class Comment(TypedDict):
     id: int
     review_id: int
@@ -66,7 +82,9 @@ class Comment(TypedDict):
     author_name: str
     content: str
     is_deleted: bool
-    is_mine: bool  # 백엔드가 X-Client-Id를 보고 정해 준다. 화면은 이 값만 믿고 버튼을 보여 준다
+    is_mine: bool  # 백엔드가 로그인한 사용자를 보고 정해 준다. 화면은 이 값만 믿고 버튼을 보여 준다
+    removed_by_report: bool  # 신고가 쌓여 삭제 처리된 댓글 (is_deleted도 True)
+    reported_by_me: bool  # 내가 이미 신고한 댓글
     created_at: str
     updated_at: str | None
     replies: list["Comment"]
@@ -114,9 +132,16 @@ class CineMoodApi:
     ) -> None:
         # 테스트에서는 FastAPI TestClient(httpx.Client의 하위 클래스)를 넣는다
         self._client = client or httpx.Client(base_url=base_url, timeout=timeout)
-        # 백엔드는 이 헤더로 사용자를 구분해 속도 제한을 건다
+        # 백엔드는 이 헤더로 접속자를 구분해 속도 제한을 건다
         self.client_id = client_id
-        self._headers = {"X-Client-Id": client_id}
+        self.token: str | None = None  # 로그인하면 채워지고, 요청마다 Authorization 헤더로 보낸다
+
+    @property
+    def _headers(self) -> dict[str, str]:
+        headers = {"X-Client-Id": self.client_id}
+        if self.token:
+            headers["Authorization"] = f"Bearer {self.token}"
+        return headers
 
     def _send(self, method: str, path: str, **kwargs: Any) -> httpx.Response:
         try:
@@ -175,8 +200,20 @@ class CineMoodApi:
             ),
         )
 
-    def create_review(self, movie_id: int, author_name: str, content: str) -> Review:
-        payload = {"movie_id": movie_id, "author_name": author_name, "content": content}
+    def signup(self, nickname: str, password: str) -> AuthResult:
+        payload = {"nickname": nickname, "password": password}
+        return cast(AuthResult, self._request("POST", f"{API_PREFIX}/auth/signup", json=payload))
+
+    def login(self, nickname: str, password: str) -> AuthResult:
+        payload = {"nickname": nickname, "password": password}
+        return cast(AuthResult, self._request("POST", f"{API_PREFIX}/auth/login", json=payload))
+
+    def me(self) -> User:
+        """지금 토큰이 유효한지 확인하고 로그인한 사용자를 돌려준다. 아니면 401 ApiError."""
+        return cast(User, self._request("GET", f"{API_PREFIX}/auth/me"))
+
+    def create_review(self, movie_id: int, content: str) -> Review:
+        payload = {"movie_id": movie_id, "content": content}
         return cast(Review, self._request("POST", f"{API_PREFIX}/reviews", json=payload))
 
     def list_reviews(self, limit: int = 10, movie_id: int | None = None) -> list[Review]:
@@ -226,10 +263,8 @@ class CineMoodApi:
             list[Comment], self._request("GET", f"{API_PREFIX}/reviews/{review_id}/comments")
         )
 
-    def create_comment(
-        self, review_id: int, author_name: str, content: str, parent_id: int | None = None
-    ) -> Comment:
-        payload = {"author_name": author_name, "content": content, "parent_id": parent_id}
+    def create_comment(self, review_id: int, content: str, parent_id: int | None = None) -> Comment:
+        payload = {"content": content, "parent_id": parent_id}
         return cast(
             Comment,
             self._request("POST", f"{API_PREFIX}/reviews/{review_id}/comments", json=payload),
@@ -245,3 +280,8 @@ class CineMoodApi:
 
     def delete_comment(self, comment_id: int) -> None:
         self._request("DELETE", f"{API_PREFIX}/comments/{comment_id}")
+
+    def report_comment(self, comment_id: int) -> ReportResult:
+        return cast(
+            ReportResult, self._request("POST", f"{API_PREFIX}/comments/{comment_id}/report")
+        )

@@ -3,6 +3,7 @@
 from streamlit.testing.v1 import AppTest
 
 from frontend.api import CineMoodApi
+from frontend.tests.conftest import attach
 
 LIST_PAGE = "from frontend.views import movie_list\nmovie_list.render()"
 ADD_PAGE = "from frontend.views import movie_add\nmovie_add.render()"
@@ -10,14 +11,14 @@ ADD_PAGE = "from frontend.views import movie_add\nmovie_add.render()"
 
 def run_page(script: str, api: CineMoodApi) -> AppTest:
     app = AppTest.from_string(script)
-    app.session_state["api"] = api  # 진짜 백엔드에 연결된 클라이언트를 세션에 넣는다
+    attach(app, api)  # 진짜 백엔드에 연결된 클라이언트를 세션에 넣는다
     return app.run()
 
 
 def add_reviewed_movie(api: CineMoodApi, title: str, genres: list[str], reviews: int) -> int:
     movie = api.create_movie({"title": title, "release_date": "2019-05-30", "genres": genres})
     for number in range(reviews):
-        api.create_review(movie["id"], "민수", f"{title} {number}번째 리뷰 정말 좋았어요")
+        api.create_review(movie["id"], f"{title} {number}번째 리뷰 정말 좋았어요")
     return movie["id"]
 
 
@@ -170,3 +171,11 @@ def test_movie_without_poster_gets_placeholder_image(api: CineMoodApi) -> None:
 
     assert not app.exception
     assert len(app.get("imgs")) >= 1 or len(app.get("image")) >= 1
+
+
+def test_add_page_asks_visitors_to_log_in_first(anonymous_api: CineMoodApi) -> None:
+    app = run_page(ADD_PAGE, anonymous_api)
+
+    assert not app.exception
+    assert not app.text_input  # 폼이 없다
+    assert any("로그인한 사람만" in caption.value for caption in app.caption)
