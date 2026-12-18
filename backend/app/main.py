@@ -5,12 +5,14 @@ from contextlib import asynccontextmanager
 
 from fastapi import FastAPI, Request, Response
 from sqlalchemy.engine import Engine
+from sqlmodel import Session
 
 from backend.app.config import get_settings
 from backend.app.db import build_engine, create_db_and_tables
 from backend.app.logging_config import setup_logging
 from backend.app.routers import movies, reviews, tmdb
 from backend.app.routers import sentiment as sentiment_api  # 파라미터 이름 sentiment와 충돌 방지
+from backend.app.seed import seed_demo_data
 from backend.app.services.sentiment import CachedSentimentAnalyzer, load_sentiment_analyzer
 from backend.app.services.tmdb import MovieCatalog, TmdbClient
 
@@ -36,6 +38,9 @@ async def lifespan(app: FastAPI) -> AsyncIterator[None]:
         app.state.sentiment = load_sentiment_analyzer(
             get_settings().sentiment_cache_size, get_settings().sentiment_model_dir
         )
+    if app.state.seed_demo:
+        with Session(app.state.engine) as session:
+            seed_demo_data(session, app.state.sentiment)
     own_client: TmdbClient | None = None
     settings = get_settings()
     if app.state.tmdb is None and settings.tmdb_api_key:  # 키가 있을 때만 실제 클라이언트 생성
@@ -52,6 +57,7 @@ def create_app(
     engine: Engine | None = None,
     sentiment: CachedSentimentAnalyzer | None = None,
     catalog: MovieCatalog | None = None,
+    seed_demo: bool = False,
 ) -> FastAPI:
     """앱 팩토리. 테스트에서는 메모리 DB 엔진과 가짜 감성 분석기를 넣어서 만든다."""
     app = FastAPI(
@@ -64,6 +70,7 @@ def create_app(
     app.state.engine = engine or build_engine(get_settings().database_url)
     app.state.sentiment = sentiment
     app.state.tmdb = catalog
+    app.state.seed_demo = seed_demo
     app.include_router(tmdb.router, prefix=API_PREFIX)
 
     @app.middleware("http")
@@ -95,4 +102,4 @@ def create_app(
 
 # 로깅 설정은 진입점에서 한 번만 (create_app 안에서 하면 호출할 때마다 핸들러가 초기화됨)
 setup_logging(get_settings().log_level)
-app = create_app()
+app = create_app(seed_demo=get_settings().seed_demo_data)
