@@ -12,8 +12,11 @@ dependencies = [
     "cachetools>=8.0.5",
     "fastapi>=0.168.3",
     "httpx>=0.29.0",
+    "numpy>=2.5.5",
+    "onnxruntime>=1.32.0",
     "pydantic-settings>=2.16.4",
     "sqlmodel>=0.0.51",
+    "tokenizers>=0.22,<0.24",
     "uvicorn[standard]>=0.58.0",
 ]
 
@@ -23,6 +26,13 @@ dev = [
     "pytest>=9.2.0",
     "ruff>=0.17.8",
     "types-cachetools>=7.0.0.20260713",
+]
+export = [
+    "onnx>=1.23.2",
+    "onnxscript>=0.7.2",
+    "psutil>=7.2.2",
+    "torch>=2.16.0",
+    "transformers>=5",
 ]
 
 [tool.uv]
@@ -50,3 +60,20 @@ check_untyped_defs = true
 no_implicit_optional = true
 warn_unused_ignores = true
 plugins = ["pydantic.mypy"]
+
+# 변환 스크립트 전용 라이브러리는 타입 정보가 없거나 export 그룹에만 설치된다
+[[tool.mypy.overrides]]
+module = ["onnxruntime", "onnxruntime.*", "torch", "torch.*", "transformers", "transformers.*"]
+ignore_missing_imports = true
+
+[[tool.mypy.overrides]]
+module = [
+    "onnxruntime",
+    "onnxruntime.*",
+    "psutil",
+    "torch",
+    "torch.*",
+    "transformers",
+    "transformers.*",
+]
+ignore_missing_imports = true

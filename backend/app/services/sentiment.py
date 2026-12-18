@@ -1,15 +1,20 @@
 """리뷰 감성분석 서비스.
 
 - SentimentAnalyzer: 감성 분석기가 지켜야 할 인터페이스(Protocol).
-- KeywordSentimentAnalyzer: 모델 없이 동작하는 키워드 기준선 (5단계에서 ONNX 모델로 교체).
+- KeywordSentimentAnalyzer: 모델 없이 동작하는 키워드 기준선 (모델 파일이 없을 때의 대비책).
+- OnnxSentimentAnalyzer: KoELECTRA를 ONNX int8로 변환한 모델로 긍정 확률을 계산한다.
 - CachedSentimentAnalyzer: 같은 문장은 다시 추론하지 않도록 LRU 캐시로 감싼다.
 """
 
 import logging
 import threading
+from pathlib import Path
 from typing import Protocol
 
+import numpy as np
+import onnxruntime as ort
 from cachetools import LRUCache
+from tokenizers import Tokenizer
 
 from backend.app.models import SentimentLabel, SentimentResult
 
@@ -69,6 +74,55 @@ class KeywordSentimentAnalyzer:
         return to_result(prob, self.model_version)
 
 
+MODEL_FILE = "model.int8.onnx"
+TOKENIZER_FILE = "tokenizer.json"
+POSITIVE_INDEX = 1  # NSMC 모델의 라벨: 0=부정, 1=긍정
+
+
+def softmax(logits: np.ndarray) -> np.ndarray:
+    shifted = logits - logits.max()
+    exp = np.exp(shifted)
+    result: np.ndarray = exp / exp.sum()
+    return result
+
+
+class OnnxSentimentAnalyzer:
+    """ONNX Runtime으로 KoELECTRA를 실행한다.
+
+    세션은 서버 시작 때 한 번만 만들고 요청마다 재사용한다. 스레드풀에서 여러 요청이
+    동시에 들어와도 세션 호출은 안전하므로, 요청 하나가 쓰는 연산 스레드는 1개로 제한한다.
+    """
+
+    model_version = "koelectra-small-nsmc-onnx-int8"
+
+    def __init__(
+        self,
+        model_dir: Path,
+        max_length: int = 128,
+        intra_op_threads: int = 1,
+        model_file: str = MODEL_FILE,
+    ) -> None:
+        options = ort.SessionOptions()
+        options.intra_op_num_threads = intra_op_threads
+        self._session = ort.InferenceSession(
+            str(model_dir / model_file),
+            sess_options=options,
+            providers=["CPUExecutionProvider"],
+        )
+        self._tokenizer = Tokenizer.from_file(str(model_dir / TOKENIZER_FILE))
+        self._tokenizer.enable_truncation(max_length=max_length)
+
+    def predict(self, text: str) -> SentimentResult:
+        encoded = self._tokenizer.encode(normalize_text(text))
+        feed = {
+            "input_ids": np.array([encoded.ids], dtype=np.int64),
+            "attention_mask": np.array([encoded.attention_mask], dtype=np.int64),
+            "token_type_ids": np.array([encoded.type_ids], dtype=np.int64),
+        }
+        logits = self._session.run(["logits"], feed)[0][0]
+        return to_result(float(softmax(logits)[POSITIVE_INDEX]), self.model_version)
+
+
 class CachedSentimentAnalyzer:
     """같은 문장 재추론을 막는 LRU 캐시.
 
@@ -108,8 +162,13 @@ class CachedSentimentAnalyzer:
         }
 
 
-def load_sentiment_analyzer(cache_size: int) -> CachedSentimentAnalyzer:
-    """서버 시작 시 1회 호출. 5단계에서 ONNX 모델 로딩이 여기에 들어간다."""
-    analyzer = KeywordSentimentAnalyzer()
-    logger.warning("ONNX 모델 연결 전이라 키워드 기준선을 사용합니다: %s", analyzer.model_version)
+def load_sentiment_analyzer(cache_size: int, model_dir: Path) -> CachedSentimentAnalyzer:
+    """서버 시작 시 1회 호출. 모델 파일이 있으면 ONNX, 없으면 키워드 기준선으로 대신한다."""
+    analyzer: SentimentAnalyzer
+    if (model_dir / MODEL_FILE).exists() and (model_dir / TOKENIZER_FILE).exists():
+        analyzer = OnnxSentimentAnalyzer(model_dir)
+        logger.info("ONNX 감성 모델 로딩 완료: %s", analyzer.model_version)
+    else:
+        analyzer = KeywordSentimentAnalyzer()
+        logger.warning("모델 파일이 없어 키워드 기준선을 사용합니다: %s", model_dir)
     return CachedSentimentAnalyzer(analyzer, maxsize=cache_size)
