@@ -33,7 +33,9 @@ async def lifespan(app: FastAPI) -> AsyncIterator[None]:
     """서버 시작 시 1회 실행(테이블 생성, 모델 로딩), 종료 시 정리. @app.on_event는 deprecated."""
     create_db_and_tables(app.state.engine)
     if app.state.sentiment is None:  # 테스트에서 넣어 준 분석기가 없을 때만 로드
-        app.state.sentiment = load_sentiment_analyzer(get_settings().sentiment_cache_size)
+        app.state.sentiment = load_sentiment_analyzer(
+            get_settings().sentiment_cache_size, get_settings().sentiment_model_dir
+        )
     own_client: TmdbClient | None = None
     settings = get_settings()
     if app.state.tmdb is None and settings.tmdb_api_key:  # 키가 있을 때만 실제 클라이언트 생성

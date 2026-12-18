@@ -1,3 +1,5 @@
+from pathlib import Path
+
 import pytest
 from fastapi.testclient import TestClient
 
@@ -5,6 +7,7 @@ from backend.app.models import SentimentLabel
 from backend.app.services.sentiment import (
     CachedSentimentAnalyzer,
     KeywordSentimentAnalyzer,
+    load_sentiment_analyzer,
     to_result,
 )
 
@@ -56,3 +59,9 @@ def test_analyze_endpoint_and_cache_stats(client: TestClient) -> None:
     assert first.json()["label"] == "positive"
     assert stats["sentiment"]["hits"] == 1
     assert stats["sentiment_model"] == "fake-v1"
+
+
+def test_missing_model_files_fall_back_to_keyword_baseline(tmp_path: Path) -> None:
+    analyzer = load_sentiment_analyzer(10, tmp_path)
+
+    assert analyzer.model_version == KeywordSentimentAnalyzer.model_version

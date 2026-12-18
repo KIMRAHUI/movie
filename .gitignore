@@ -11,3 +11,6 @@ wheels/
 
 *.db
 .env
+
+backend/models/**/*.fp32.onnx*
+backend/data/
