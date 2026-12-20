@@ -56,10 +56,14 @@ def test_bigram은_기호와_공백을_무시한다() -> None:
     assert bigrams(None) == {}
 
 
-def test_API는_비슷한_영화를_점수와_함께_돌려준다(client: TestClient) -> None:
+def test_API는_비슷한_영화를_점수와_함께_돌려준다(
+    client: TestClient, admin_headers: dict[str, str]
+) -> None:
     def add(title: str, genres: list[str]) -> int:
         return int(
-            client.post("/api/v1/movies", json={"title": title, "genres": genres}).json()["id"]
+            client.post(
+                "/api/v1/movies", json={"title": title, "genres": genres}, headers=admin_headers
+            ).json()["id"]
         )
 
     base = add("기준 영화", ["SF", "모험"])

@@ -14,8 +14,8 @@ def open_detail(api: CineMoodApi, movie_id: int) -> AppTest:
     return app.run()
 
 
-def setup_review(api: CineMoodApi) -> tuple[int, int]:
-    movie = api.create_movie({"title": "기생충", "release_date": "2019-05-30"})
+def setup_review(admin_api: CineMoodApi, api: CineMoodApi) -> tuple[int, int]:
+    movie = admin_api.create_movie({"title": "기생충", "release_date": "2019-05-30"})
     review = api.create_review(movie["id"], "반전이 대단한 영화였어요")
     return movie["id"], review["id"]
 
@@ -30,8 +30,8 @@ def popover_labels(app: AppTest) -> list[str]:
     return sorted(str(popover.proto.popover.label) for popover in app.get("popover"))
 
 
-def test_detail_shows_movie_info_and_reviews(api: CineMoodApi) -> None:
-    movie_id, _ = setup_review(api)
+def test_detail_shows_movie_info_and_reviews(admin_api: CineMoodApi, api: CineMoodApi) -> None:
+    movie_id, _ = setup_review(admin_api, api)
 
     app = open_detail(api, movie_id)
 
@@ -42,9 +42,10 @@ def test_detail_shows_movie_info_and_reviews(api: CineMoodApi) -> None:
 
 
 def test_comment_and_reply_are_shown_nested_and_replies_have_no_reply_button(
+    admin_api: CineMoodApi,
     api: CineMoodApi,
 ) -> None:
-    movie_id, review_id = setup_review(api)
+    movie_id, review_id = setup_review(admin_api, api)
     parent = api.create_comment(review_id, "저도 봤어요")
     api.create_comment(review_id, "저도요", parent["id"])
 
@@ -64,8 +65,10 @@ def test_comment_and_reply_are_shown_nested_and_replies_have_no_reply_button(
     assert popover_labels(app) == ["답글", "댓글 쓰기", "삭제", "수정", "수정", "수정"]
 
 
-def test_only_my_comments_have_edit_and_delete(api: CineMoodApi, make_api: ApiFactory) -> None:
-    movie_id, review_id = setup_review(api)
+def test_only_my_comments_have_edit_and_delete(
+    admin_api: CineMoodApi, api: CineMoodApi, make_api: ApiFactory
+) -> None:
+    movie_id, review_id = setup_review(admin_api, api)
     other = make_api("남계정")
     mine = api.create_comment(review_id, "내 댓글")
     theirs = other.create_comment(review_id, "남의 댓글")
@@ -78,8 +81,8 @@ def test_only_my_comments_have_edit_and_delete(api: CineMoodApi, make_api: ApiFa
     assert popover_labels(app) == ["답글", "답글", "댓글 쓰기", "삭제", "수정", "수정", "신고"]
 
 
-def test_delete_button_removes_my_comment(api: CineMoodApi) -> None:
-    movie_id, review_id = setup_review(api)
+def test_delete_button_removes_my_comment(admin_api: CineMoodApi, api: CineMoodApi) -> None:
+    movie_id, review_id = setup_review(admin_api, api)
     mine = api.create_comment(review_id, "지울 댓글")
     app = open_comments(open_detail(api, movie_id), review_id)
 
@@ -90,8 +93,10 @@ def test_delete_button_removes_my_comment(api: CineMoodApi) -> None:
     assert api.list_comments(review_id) == []
 
 
-def test_writing_a_comment_posts_it_under_my_nickname(api: CineMoodApi) -> None:
-    movie_id, review_id = setup_review(api)
+def test_writing_a_comment_posts_it_under_my_nickname(
+    admin_api: CineMoodApi, api: CineMoodApi
+) -> None:
+    movie_id, review_id = setup_review(admin_api, api)
     app = open_detail(api, movie_id)
 
     app.text_area(key=f"nc_c_{review_id}").input("새 댓글")
@@ -106,9 +111,9 @@ def test_writing_a_comment_posts_it_under_my_nickname(api: CineMoodApi) -> None:
 
 
 def test_deleted_parent_shows_placeholder_and_keeps_replies(
-    api: CineMoodApi, make_api: ApiFactory
+    admin_api: CineMoodApi, api: CineMoodApi, make_api: ApiFactory
 ) -> None:
-    movie_id, review_id = setup_review(api)
+    movie_id, review_id = setup_review(admin_api, api)
     parent = api.create_comment(review_id, "곧 지울 댓글")
     make_api("남계정").create_comment(review_id, "남긴 답글", parent["id"])
     api.delete_comment(parent["id"])
@@ -121,9 +126,10 @@ def test_deleted_parent_shows_placeholder_and_keeps_replies(
 
 
 def test_review_form_on_detail_page_posts_to_this_movie(
+    admin_api: CineMoodApi,
     api: CineMoodApi,
 ) -> None:
-    movie_id, _ = setup_review(api)
+    movie_id, _ = setup_review(admin_api, api)
     app = open_detail(api, movie_id)
 
     app.text_area(key="dr_content").input("끝까지 몰입해서 봤어요 최고예요")
@@ -137,8 +143,8 @@ def test_review_form_on_detail_page_posts_to_this_movie(
     assert [s.value for s in app.subheader] == ["기생충", "리뷰 2개", "리뷰 쓰기"]
 
 
-def test_review_form_rejects_too_short_content(api: CineMoodApi) -> None:
-    movie_id, _ = setup_review(api)
+def test_review_form_rejects_too_short_content(admin_api: CineMoodApi, api: CineMoodApi) -> None:
+    movie_id, _ = setup_review(admin_api, api)
     app = open_detail(api, movie_id)
 
     app.text_area(key="dr_content").input("짧")
@@ -149,9 +155,11 @@ def test_review_form_rejects_too_short_content(api: CineMoodApi) -> None:
     assert len(api.list_reviews(movie_id=movie_id)) == 1
 
 
-def test_trailer_is_looked_up_only_for_tmdb_movies(api: CineMoodApi) -> None:
-    imported = api.import_tmdb(496243)
-    manual = api.create_movie({"title": "직접 등록"})
+def test_trailer_is_looked_up_only_for_tmdb_movies(
+    admin_api: CineMoodApi, api: CineMoodApi
+) -> None:
+    imported = admin_api.import_tmdb(496243)
+    manual = admin_api.create_movie({"title": "직접 등록"})
 
     assert api.get_trailer(imported["id"]) == "https://www.youtube.com/watch?v=abc123"
     assert api.get_trailer(manual["id"]) is None
@@ -159,8 +167,10 @@ def test_trailer_is_looked_up_only_for_tmdb_movies(api: CineMoodApi) -> None:
     assert not open_detail(api, imported["id"]).exception
 
 
-def test_empty_reviews_show_one_caption_and_no_count_header(api: CineMoodApi) -> None:
-    movie = api.create_movie({"title": "리뷰 없는 영화"})
+def test_empty_reviews_show_one_caption_and_no_count_header(
+    admin_api: CineMoodApi, api: CineMoodApi
+) -> None:
+    movie = admin_api.create_movie({"title": "리뷰 없는 영화"})
 
     app = open_detail(api, movie["id"])
 
@@ -172,9 +182,10 @@ def test_empty_reviews_show_one_caption_and_no_count_header(api: CineMoodApi) ->
 
 
 def test_replies_are_grouped_under_their_comment_and_collapse_after_three(
+    admin_api: CineMoodApi,
     api: CineMoodApi,
 ) -> None:
-    movie_id, review_id = setup_review(api)
+    movie_id, review_id = setup_review(admin_api, api)
     first = api.create_comment(review_id, "첫 댓글")
     second = api.create_comment(review_id, "둘째 댓글")
     for number in range(5):
@@ -201,8 +212,10 @@ def test_replies_are_grouped_under_their_comment_and_collapse_after_three(
     assert f"shown_replies_{first['id']}_more" not in [b.key for b in app.button]
 
 
-def test_comments_collapse_after_five_with_more_button(api: CineMoodApi) -> None:
-    movie_id, review_id = setup_review(api)
+def test_comments_collapse_after_five_with_more_button(
+    admin_api: CineMoodApi, api: CineMoodApi
+) -> None:
+    movie_id, review_id = setup_review(admin_api, api)
     for number in range(7):
         api.create_comment(review_id, f"댓글 {number}")
 
@@ -213,8 +226,8 @@ def test_comments_collapse_after_five_with_more_button(api: CineMoodApi) -> None
     assert app.button(key=f"shown_comments_{review_id}_more").label == "댓글 2개 더보기"
 
 
-def test_new_reply_is_posted_under_its_parent(api: CineMoodApi) -> None:
-    movie_id, review_id = setup_review(api)
+def test_new_reply_is_posted_under_its_parent(admin_api: CineMoodApi, api: CineMoodApi) -> None:
+    movie_id, review_id = setup_review(admin_api, api)
     parent = api.create_comment(review_id, "부모 댓글")
     app = open_comments(open_detail(api, movie_id), review_id)
 
@@ -228,9 +241,11 @@ def test_new_reply_is_posted_under_its_parent(api: CineMoodApi) -> None:
     assert "부모에게 답글" in [md.value for md in app.markdown]
 
 
-def test_long_overview_toggles_between_more_and_fold(api: CineMoodApi) -> None:
+def test_long_overview_toggles_between_more_and_fold(
+    admin_api: CineMoodApi, api: CineMoodApi
+) -> None:
     overview = "아주 긴 줄거리 " * 30
-    movie = api.create_movie({"title": "긴 영화", "overview": overview})
+    movie = admin_api.create_movie({"title": "긴 영화", "overview": overview})
     app = open_detail(api, movie["id"])
 
     # 잘라 보이는 건 CSS(line-clamp)가 하고, 글 전체는 화면에 실려 있다
@@ -250,16 +265,16 @@ def test_long_overview_toggles_between_more_and_fold(api: CineMoodApi) -> None:
     assert app.button(key=f"overview_more_{movie['id']}").label == "더보기"
 
 
-def test_short_overview_has_no_more_button(api: CineMoodApi) -> None:
-    movie = api.create_movie({"title": "짧은 영화", "overview": "짧은 줄거리"})
+def test_short_overview_has_no_more_button(admin_api: CineMoodApi, api: CineMoodApi) -> None:
+    movie = admin_api.create_movie({"title": "짧은 영화", "overview": "짧은 줄거리"})
 
     app = open_detail(api, movie["id"])
 
     assert f"overview_more_{movie['id']}" not in [b.key for b in app.button]
 
 
-def test_rating_and_review_count_are_badges(api: CineMoodApi) -> None:
-    movie_id, _ = setup_review(api)
+def test_rating_and_review_count_are_badges(admin_api: CineMoodApi, api: CineMoodApi) -> None:
+    movie_id, _ = setup_review(admin_api, api)
 
     app = open_detail(api, movie_id)
 
@@ -279,8 +294,10 @@ def review_texts(app: AppTest) -> list[str]:
     return [md.value for md in app.markdown if md.value.endswith("번째 리뷰 내용입니다")]
 
 
-def test_reviews_are_paged_five_at_a_time_newest_first(api: CineMoodApi) -> None:
-    movie = api.create_movie({"title": "리뷰 많은 영화"})
+def test_reviews_are_paged_five_at_a_time_newest_first(
+    admin_api: CineMoodApi, api: CineMoodApi
+) -> None:
+    movie = admin_api.create_movie({"title": "리뷰 많은 영화"})
     add_reviews(api, movie["id"], 7)
 
     app = open_detail(api, movie["id"])
@@ -298,8 +315,8 @@ def test_reviews_are_paged_five_at_a_time_newest_first(api: CineMoodApi) -> None
     assert not app.button(key="rp_prev").disabled
 
 
-def test_no_pager_when_reviews_fit_on_one_page(api: CineMoodApi) -> None:
-    movie = api.create_movie({"title": "리뷰 적은 영화"})
+def test_no_pager_when_reviews_fit_on_one_page(admin_api: CineMoodApi, api: CineMoodApi) -> None:
+    movie = admin_api.create_movie({"title": "리뷰 적은 영화"})
     add_reviews(api, movie["id"], 5)
 
     app = open_detail(api, movie["id"])
@@ -308,9 +325,10 @@ def test_no_pager_when_reviews_fit_on_one_page(api: CineMoodApi) -> None:
 
 
 def test_sort_by_comments_puts_most_commented_review_first_and_resets_page(
+    admin_api: CineMoodApi,
     api: CineMoodApi,
 ) -> None:
-    movie = api.create_movie({"title": "정렬 영화"})
+    movie = admin_api.create_movie({"title": "정렬 영화"})
     ids = add_reviews(api, movie["id"], 7)
     api.create_comment(ids[0], "가장 오래된 리뷰에 댓글")  # 0번째 리뷰만 댓글 있음
     app = open_detail(api, movie["id"])
@@ -324,8 +342,10 @@ def test_sort_by_comments_puts_most_commented_review_first_and_resets_page(
     assert app.button(key="rp_1").proto.type == "primary"  # 정렬을 바꾸면 1페이지로 돌아간다
 
 
-def test_posting_a_review_returns_to_newest_first_page_one(api: CineMoodApi) -> None:
-    movie = api.create_movie({"title": "작성 영화"})
+def test_posting_a_review_returns_to_newest_first_page_one(
+    admin_api: CineMoodApi, api: CineMoodApi
+) -> None:
+    movie = admin_api.create_movie({"title": "작성 영화"})
     add_reviews(api, movie["id"], 7)
     app = open_detail(api, movie["id"])
     app.button(key="rp_2").click()
@@ -341,10 +361,12 @@ def test_posting_a_review_returns_to_newest_first_page_one(api: CineMoodApi) -> 
     assert "방금 쓴 새로운 리뷰입니다" in [md.value for md in app.markdown]
 
 
-def test_similar_movies_row_shows_close_movies_and_opens_their_detail(api: CineMoodApi) -> None:
-    base = api.create_movie({"title": "기준 영화", "genres": ["SF", "모험"]})
-    close = api.create_movie({"title": "비슷한 영화", "genres": ["SF", "모험"]})
-    api.create_movie({"title": "상관없는 영화", "genres": ["로맨스"]})
+def test_similar_movies_row_shows_close_movies_and_opens_their_detail(
+    admin_api: CineMoodApi, api: CineMoodApi
+) -> None:
+    base = admin_api.create_movie({"title": "기준 영화", "genres": ["SF", "모험"]})
+    close = admin_api.create_movie({"title": "비슷한 영화", "genres": ["SF", "모험"]})
+    admin_api.create_movie({"title": "상관없는 영화", "genres": ["로맨스"]})
 
     app = open_detail(api, base["id"])
 
@@ -353,8 +375,8 @@ def test_similar_movies_row_shows_close_movies_and_opens_their_detail(api: CineM
     assert "**상관없는 영화**" not in [md.value for md in app.markdown]
 
 
-def test_no_similar_row_when_nothing_is_close(api: CineMoodApi) -> None:
-    only = api.create_movie({"title": "혼자인 영화", "genres": ["SF"]})
+def test_no_similar_row_when_nothing_is_close(admin_api: CineMoodApi, api: CineMoodApi) -> None:
+    only = admin_api.create_movie({"title": "혼자인 영화", "genres": ["SF"]})
 
     app = open_detail(api, only["id"])
 
@@ -362,9 +384,9 @@ def test_no_similar_row_when_nothing_is_close(api: CineMoodApi) -> None:
 
 
 def test_anonymous_visitor_sees_login_notices_instead_of_forms(
-    api: CineMoodApi, anonymous_api: CineMoodApi
+    admin_api: CineMoodApi, api: CineMoodApi, anonymous_api: CineMoodApi
 ) -> None:
-    movie_id, review_id = setup_review(api)
+    movie_id, review_id = setup_review(admin_api, api)
 
     app = open_comments(open_detail(anonymous_api, movie_id), review_id)
 
@@ -377,9 +399,9 @@ def test_anonymous_visitor_sees_login_notices_instead_of_forms(
 
 
 def test_other_peoples_comment_can_be_reported_and_marked_reported(
-    api: CineMoodApi, make_api: ApiFactory
+    admin_api: CineMoodApi, api: CineMoodApi, make_api: ApiFactory
 ) -> None:
-    movie_id, review_id = setup_review(api)
+    movie_id, review_id = setup_review(admin_api, api)
     theirs = make_api("남계정").create_comment(review_id, "문제 있는 댓글")
     app = open_comments(open_detail(api, movie_id), review_id)
 
@@ -393,9 +415,9 @@ def test_other_peoples_comment_can_be_reported_and_marked_reported(
 
 
 def test_comment_removed_by_reports_shows_notice_text_and_keeps_reply(
-    api: CineMoodApi, make_api: ApiFactory
+    admin_api: CineMoodApi, api: CineMoodApi, make_api: ApiFactory
 ) -> None:
-    movie_id, review_id = setup_review(api)
+    movie_id, review_id = setup_review(admin_api, api)
     parent = make_api("남계정").create_comment(review_id, "문제 댓글")
     api.create_comment(review_id, "남은 답글", parent["id"])
     for number in range(3):
@@ -409,9 +431,9 @@ def test_comment_removed_by_reports_shows_notice_text_and_keeps_reply(
 
 
 def test_only_my_review_has_delete_button_and_it_removes_the_review(
-    api: CineMoodApi, make_api: ApiFactory
+    admin_api: CineMoodApi, api: CineMoodApi, make_api: ApiFactory
 ) -> None:
-    movie_id, review_id = setup_review(api)
+    movie_id, review_id = setup_review(admin_api, api)
     other = make_api("남계정")
     other_review = other.create_review(movie_id, "남이 쓴 리뷰예요 정말 좋아요")
 
@@ -429,9 +451,9 @@ def test_only_my_review_has_delete_button_and_it_removes_the_review(
 
 
 def test_only_my_review_has_edit_form_and_saving_reruns_sentiment(
-    api: CineMoodApi, make_api: ApiFactory
+    admin_api: CineMoodApi, api: CineMoodApi, make_api: ApiFactory
 ) -> None:
-    movie_id, review_id = setup_review(api)
+    movie_id, review_id = setup_review(admin_api, api)
     other = make_api("남계정")
     other_review = other.create_review(movie_id, "남이 쓴 리뷰예요 정말 좋아요")
 
@@ -451,9 +473,9 @@ def test_only_my_review_has_edit_form_and_saving_reruns_sentiment(
 
 
 def test_anonymous_visitor_has_no_review_edit_form(
-    api: CineMoodApi, anonymous_api: CineMoodApi
+    admin_api: CineMoodApi, api: CineMoodApi, anonymous_api: CineMoodApi
 ) -> None:
-    movie_id, _ = setup_review(api)
+    movie_id, _ = setup_review(admin_api, api)
 
     app = open_detail(anonymous_api, movie_id)
 
@@ -461,10 +483,28 @@ def test_anonymous_visitor_has_no_review_edit_form(
 
 
 def test_anonymous_visitor_has_no_review_delete_button(
-    api: CineMoodApi, anonymous_api: CineMoodApi
+    admin_api: CineMoodApi, api: CineMoodApi, anonymous_api: CineMoodApi
 ) -> None:
-    movie_id, _ = setup_review(api)
+    movie_id, _ = setup_review(admin_api, api)
 
     app = open_detail(anonymous_api, movie_id)
 
     assert "삭제" not in popover_labels(app)
+
+
+def test_movie_delete_button_is_visible_only_for_admin_and_deletes_movie(
+    admin_api: CineMoodApi, api: CineMoodApi, anonymous_api: CineMoodApi
+) -> None:
+    movie = admin_api.create_movie({"title": "지울 영화"})
+
+    assert "영화 삭제" not in popover_labels(open_detail(anonymous_api, movie["id"]))
+    assert "영화 삭제" not in popover_labels(open_detail(api, movie["id"]))
+
+    app = open_detail(admin_api, movie["id"])
+    assert "영화 삭제" in popover_labels(app)
+
+    app.button(key=f"movie_del_{movie['id']}").click()
+    app.run()
+
+    assert not app.exception
+    assert admin_api.list_movies() == []

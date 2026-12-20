@@ -23,8 +23,10 @@ def test_page_asks_to_add_a_movie_first(api: CineMoodApi) -> None:
     assert any("먼저 '영화 추가'" in info.value for info in app.info)
 
 
-def test_submit_review_shows_sentiment_and_appears_in_latest(api: CineMoodApi) -> None:
-    add_movie(api)
+def test_submit_review_shows_sentiment_and_appears_in_latest(
+    admin_api: CineMoodApi, api: CineMoodApi
+) -> None:
+    add_movie(admin_api)
     app = run_page(api)
 
     app.text_area(key="review_content").input("정말 좋았어요 다시 보고 싶어요")
@@ -39,8 +41,10 @@ def test_submit_review_shows_sentiment_and_appears_in_latest(api: CineMoodApi) -
     assert any("긍정 · 9.0점" in text and "테스터" in text for text in captions)
 
 
-def test_short_review_is_rejected_before_calling_backend(api: CineMoodApi) -> None:
-    add_movie(api)
+def test_short_review_is_rejected_before_calling_backend(
+    admin_api: CineMoodApi, api: CineMoodApi
+) -> None:
+    add_movie(admin_api)
     app = run_page(api)
 
     app.text_area(key="review_content").input("좋아")
@@ -51,8 +55,8 @@ def test_short_review_is_rejected_before_calling_backend(api: CineMoodApi) -> No
     assert api.list_reviews() == []
 
 
-def test_review_form_needs_login(anonymous_api: CineMoodApi, api: CineMoodApi) -> None:
-    add_movie(api)
+def test_review_form_needs_login(anonymous_api: CineMoodApi, admin_api: CineMoodApi) -> None:
+    add_movie(admin_api)
 
     app = run_page(anonymous_api)
 
@@ -61,8 +65,10 @@ def test_review_form_needs_login(anonymous_api: CineMoodApi, api: CineMoodApi) -
     assert any("로그인한 사람만" in caption.value for caption in app.caption)
 
 
-def test_latest_list_shows_only_ten_newest_reviews(api: CineMoodApi) -> None:
-    movie_id = add_movie(api)
+def test_latest_list_shows_only_ten_newest_reviews(
+    admin_api: CineMoodApi, api: CineMoodApi
+) -> None:
+    movie_id = add_movie(admin_api)
     for number in range(12):
         api.create_review(movie_id, f"{number}번째 리뷰입니다 좋았어요")
 

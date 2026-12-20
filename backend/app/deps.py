@@ -74,3 +74,13 @@ def get_current_user(user: OptionalUserDep) -> User:
 
 
 CurrentUserDep = Annotated[User, Depends(get_current_user)]
+
+
+def get_admin_user(user: CurrentUserDep) -> User:
+    """관리자 권한이 필요한 요청. 관리자가 아니면 403."""
+    if user.nickname not in get_settings().admin_nicknames:
+        raise HTTPException(status.HTTP_403_FORBIDDEN, detail="관리자만 사용할 수 있습니다")
+    return user
+
+
+AdminUserDep = Annotated[User, Depends(get_admin_user)]

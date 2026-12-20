@@ -24,8 +24,8 @@ def make_comment(client: TestClient, headers: Headers, parent: int | None = None
 
 
 @pytest.fixture
-def review_ready(client: TestClient) -> None:
-    movie = client.post("/api/v1/movies", json={"title": "기생충"}).json()
+def review_ready(client: TestClient, admin_headers: dict[str, str]) -> None:
+    movie = client.post("/api/v1/movies", json={"title": "기생충"}, headers=admin_headers).json()
     client.post("/api/v1/reviews", json={"movie_id": movie["id"], "content": "정말 재밌게 봤어요"})
 
 

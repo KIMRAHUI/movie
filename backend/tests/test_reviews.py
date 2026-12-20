@@ -65,9 +65,15 @@ def test_rating_without_reviews_is_null(client: TestClient, movie_id: int) -> No
     assert rating["review_count"] == 0
 
 
-def test_movie_list_sorted_by_rating(client: TestClient, movie_id: int) -> None:
-    other = client.post(MOVIES, json={"title": "마더", "release_date": "2009-05-28"}).json()
-    client.post(MOVIES, json={"title": "괴물", "release_date": "2006-07-27"})  # 리뷰 없음
+def test_movie_list_sorted_by_rating(
+    client: TestClient, movie_id: int, admin_headers: dict[str, str]
+) -> None:
+    other = client.post(
+        MOVIES, json={"title": "마더", "release_date": "2009-05-28"}, headers=admin_headers
+    ).json()
+    client.post(
+        MOVIES, json={"title": "괴물", "release_date": "2006-07-27"}, headers=admin_headers
+    )  # 리뷰 없음
     post_review(client, movie_id, "별로였어요")  # 1.0
     post_review(client, other["id"], "정말 좋았어요")  # 9.0
 
@@ -145,10 +151,12 @@ def test_update_review_validation(client: TestClient, movie_id: int) -> None:
     assert missing.status_code == 404
 
 
-def test_deleting_movie_deletes_its_reviews(client: TestClient, movie_id: int) -> None:
+def test_deleting_movie_deletes_its_reviews(
+    client: TestClient, movie_id: int, admin_headers: dict[str, str]
+) -> None:
     review = post_review(client, movie_id, "좋은 영화였어요")
 
-    client.delete(f"{MOVIES}/{movie_id}")
+    client.delete(f"{MOVIES}/{movie_id}", headers=admin_headers)
 
     assert client.get(f"{REVIEWS}/{review['id']}").status_code == 404
     assert client.get(REVIEWS).json() == []

@@ -144,6 +144,9 @@ def render() -> None:
     if auth.current_user() is None:
         auth.login_notice("영화는 로그인한 사람만 추가할 수 있어요.")
         return
+    if not auth.is_admin():
+        st.warning("관리자만 영화를 추가할 수 있어요.")
+        return
     manual_tab, tmdb_tab = st.tabs(["직접 입력", "TMDB에서 가져오기"])
     with manual_tab:
         render_manual_form()

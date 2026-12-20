@@ -4,7 +4,7 @@ from fastapi.testclient import TestClient
 from backend.app.db import build_engine
 from backend.app.main import create_app
 from backend.app.services.tmdb import TmdbClient, TmdbError, TmdbNotFoundError, TmdbSearchItem
-from backend.tests.conftest import FakeCatalog
+from backend.tests.conftest import ADMIN_NICKNAME, FakeCatalog
 from backend.tests.helpers import auth_headers
 
 
@@ -14,22 +14,27 @@ def test_검색_결과를_돌려준다(client: TestClient) -> None:
     assert response.json()[0]["tmdb_id"] == 496243
 
 
-def test_가져오기하면_영화가_등록된다(client: TestClient) -> None:
-    response = client.post("/api/v1/tmdb/import/496243")
+def test_가져오기하면_영화가_등록된다(admin_client: TestClient) -> None:
+    response = admin_client.post("/api/v1/tmdb/import/496243")
     assert response.status_code == 201
     body = response.json()
     assert body["title"] == "기생충"
     assert body["director"] == "봉준호"
-    assert client.get(f"/api/v1/movies/{body['id']}").status_code == 200
+    assert admin_client.get(f"/api/v1/movies/{body['id']}").status_code == 200
 
 
-def test_같은_영화를_두번_가져오면_409(client: TestClient) -> None:
-    client.post("/api/v1/tmdb/import/496243")
-    assert client.post("/api/v1/tmdb/import/496243").status_code == 409
+def test_같은_영화를_두번_가져오면_409(admin_client: TestClient) -> None:
+    admin_client.post("/api/v1/tmdb/import/496243")
+    assert admin_client.post("/api/v1/tmdb/import/496243").status_code == 409
 
 
-def test_TMDB에_없는_id는_404(client: TestClient) -> None:
-    assert client.post("/api/v1/tmdb/import/1").status_code == 404
+def test_TMDB에_없는_id는_404(admin_client: TestClient) -> None:
+    assert admin_client.post("/api/v1/tmdb/import/1").status_code == 404
+
+
+def test_TMDB_가져오기는_일반_사용자는_403(client: TestClient) -> None:
+    assert client.post("/api/v1/tmdb/import/496243").status_code == 403
+    assert client.post(BULK, json={"count": 1}).status_code == 403
 
 
 def _client_with(handler: httpx.MockTransport) -> TmdbClient:
@@ -74,30 +79,30 @@ def test_404_응답은_NotFound_예외() -> None:
 BULK = "/api/v1/tmdb/import-bulk"
 
 
-def test_일괄_가져오기는_여러_페이지를_넘겨_요청한_편수를_채운다(client: TestClient) -> None:
-    response = client.post(BULK, json={"category": "popular", "count": 7})
+def test_일괄_가져오기는_여러_페이지를_넘겨_요청한_편수를_채운다(admin_client: TestClient) -> None:
+    response = admin_client.post(BULK, json={"category": "popular", "count": 7})
 
     assert response.status_code == 201
     body = response.json()
     assert len(body["imported"]) == 7  # 한 페이지가 5편이라 두 번째 페이지까지 넘긴다
     assert body["skipped"] == 0
-    assert len(client.get("/api/v1/movies").json()) == 7
+    assert len(admin_client.get("/api/v1/movies").json()) == 7
 
 
-def test_일괄_가져오기를_다시_하면_이미_있는_영화는_건너뛴다(client: TestClient) -> None:
-    first = client.post(BULK, json={"category": "popular", "count": 5}).json()
+def test_일괄_가져오기를_다시_하면_이미_있는_영화는_건너뛴다(admin_client: TestClient) -> None:
+    first = admin_client.post(BULK, json={"category": "popular", "count": 5}).json()
 
-    second = client.post(BULK, json={"category": "popular", "count": 5}).json()
+    second = admin_client.post(BULK, json={"category": "popular", "count": 5}).json()
 
     assert first["skipped"] == 0
     assert second["skipped"] == 5  # 첫 페이지 5편은 이미 등록됨
     first_ids = {movie["tmdb_id"] for movie in first["imported"]}
     assert all(movie["tmdb_id"] not in first_ids for movie in second["imported"])
-    assert len(client.get("/api/v1/movies", params={"limit": 100}).json()) == 10
+    assert len(admin_client.get("/api/v1/movies", params={"limit": 100}).json()) == 10
 
 
-def test_장르를_고르면_장르마다_가져온다(client: TestClient) -> None:
-    response = client.post(BULK, json={"genres": ["액션", "로맨스"], "count": 3})
+def test_장르를_고르면_장르마다_가져온다(admin_client: TestClient) -> None:
+    response = admin_client.post(BULK, json={"genres": ["액션", "로맨스"], "count": 3})
 
     assert response.status_code == 201
     fake = FakeCatalog()
@@ -106,15 +111,15 @@ def test_장르를_고르면_장르마다_가져온다(client: TestClient) -> No
     assert {movie["tmdb_id"] for movie in response.json()["imported"]} == expected
 
 
-def test_알_수_없는_장르는_422(client: TestClient) -> None:
-    response = client.post(BULK, json={"genres": ["없는장르"], "count": 3})
+def test_알_수_없는_장르는_422(admin_client: TestClient) -> None:
+    response = admin_client.post(BULK, json={"genres": ["없는장르"], "count": 3})
 
     assert response.status_code == 422
     assert "없는장르" in response.json()["detail"]
 
 
-def test_한_번에_너무_많이_가져오려_하면_422(client: TestClient) -> None:
-    response = client.post(
+def test_한_번에_너무_많이_가져오려_하면_422(admin_client: TestClient) -> None:
+    response = admin_client.post(
         BULK, json={"genres": ["액션", "로맨스", "SF", "공포", "드라마"], "count": 10}
     )
 
@@ -130,7 +135,7 @@ def test_TMDB_목록을_못_받으면_502() -> None:
 
     app = create_app(engine=build_engine("sqlite://"), catalog=BrokenCatalog())
     with TestClient(app) as broken:
-        broken.headers.update(auth_headers(broken, "테스터"))
+        broken.headers.update(auth_headers(broken, ADMIN_NICKNAME))
         response = broken.post(BULK, json={"count": 3})
 
     assert response.status_code == 502
@@ -159,19 +164,19 @@ def test_discover는_카테고리별_경로와_장르_필터를_쓴다() -> None
 
 
 # ---------------------------------------------------------------- 예고편
-def test_TMDB로_가져온_영화는_예고편_주소가_있다(client: TestClient) -> None:
-    movie = client.post("/api/v1/tmdb/import/496243").json()
+def test_TMDB로_가져온_영화는_예고편_주소가_있다(admin_client: TestClient) -> None:
+    movie = admin_client.post("/api/v1/tmdb/import/496243").json()
 
-    response = client.get(f"/api/v1/movies/{movie['id']}/trailer")
+    response = admin_client.get(f"/api/v1/movies/{movie['id']}/trailer")
 
     assert response.status_code == 200
     assert response.json() == {"url": "https://www.youtube.com/watch?v=abc123"}
 
 
-def test_직접_등록한_영화는_예고편이_null(client: TestClient) -> None:
-    movie = client.post("/api/v1/movies", json={"title": "직접 등록"}).json()
+def test_직접_등록한_영화는_예고편이_null(admin_client: TestClient) -> None:
+    movie = admin_client.post("/api/v1/movies", json={"title": "직접 등록"}).json()
 
-    assert client.get(f"/api/v1/movies/{movie['id']}/trailer").json() == {"url": None}
+    assert admin_client.get(f"/api/v1/movies/{movie['id']}/trailer").json() == {"url": None}
 
 
 def test_없는_영화의_예고편은_404(client: TestClient) -> None:

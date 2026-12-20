@@ -1,6 +1,7 @@
 import pytest
 from fastapi.testclient import TestClient
 
+from backend.tests.conftest import ADMIN_NICKNAME
 from backend.tests.helpers import auth_headers
 
 
@@ -15,7 +16,8 @@ def other(client: TestClient) -> dict[str, str]:
 
 
 def make_review(client: TestClient) -> int:
-    movie = client.post("/api/v1/movies", json={"title": "기생충"}).json()
+    admin = auth_headers(client, ADMIN_NICKNAME)
+    movie = client.post("/api/v1/movies", json={"title": "기생충"}, headers=admin).json()
     review = client.post(
         "/api/v1/reviews",
         json={"movie_id": movie["id"], "content": "정말 재밌게 봤어요"},
@@ -195,9 +197,11 @@ def test_리뷰를_지우면_댓글도_함께_지워진다(client: TestClient, m
     assert client.get(f"/api/v1/reviews/{review_id}/comments").status_code == 404
 
 
-def test_영화별_리뷰_조회(client: TestClient) -> None:
+def test_영화별_리뷰_조회(client: TestClient, admin_headers: dict[str, str]) -> None:
     make_review(client)
-    other_movie = client.post("/api/v1/movies", json={"title": "인터스텔라"}).json()["id"]
+    other_movie = client.post(
+        "/api/v1/movies", json={"title": "인터스텔라"}, headers=admin_headers
+    ).json()["id"]
     client.post(
         "/api/v1/reviews",
         json={"movie_id": other_movie, "content": "우주가 멋졌어요"},

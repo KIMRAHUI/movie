@@ -23,13 +23,19 @@ logger = logging.getLogger(__name__)
 router = APIRouter(prefix="/auth", tags=["auth"])
 
 
+def to_user_read(user: User) -> UserRead:
+    assert user.id is not None
+    is_admin = user.nickname in get_settings().admin_nicknames
+    return UserRead(id=user.id, nickname=user.nickname, is_admin=is_admin)
+
+
 def to_token(user: User) -> TokenRead:
     assert user.id is not None
     settings = get_settings()
     token = create_access_token(
         user.id, settings.secret_key, timedelta(hours=settings.token_expire_hours)
     )
-    return TokenRead(access_token=token, user=UserRead(id=user.id, nickname=user.nickname))
+    return TokenRead(access_token=token, user=to_user_read(user))
 
 
 @router.post(
@@ -39,9 +45,11 @@ def to_token(user: User) -> TokenRead:
     summary="회원가입",
     description="닉네임과 비밀번호로 가입합니다. 비밀번호는 해시로만 저장되고, "
     "가입하면 바로 로그인된 상태의 토큰을 돌려줍니다.",
-    responses={409: {"description": "이미 사용 중인 닉네임"}},
+    responses={409: {"description": "이미 사용 중이거나 사용할 수 없는 닉네임"}},
 )
 def signup(payload: SignupRequest, session: SessionDep) -> TokenRead:
+    if payload.nickname in get_settings().admin_nicknames:
+        raise HTTPException(status.HTTP_409_CONFLICT, detail="사용할 수 없는 닉네임입니다")
     taken = session.exec(select(User.id).where(User.nickname == payload.nickname)).first()
     if taken is not None:
         raise HTTPException(status.HTTP_409_CONFLICT, detail="이미 사용 중인 닉네임입니다")
@@ -89,5 +97,4 @@ def login(payload: LoginRequest, session: SessionDep) -> TokenRead:
     responses={401: {"description": "로그인하지 않았거나 토큰이 만료됨"}},
 )
 def me(user: CurrentUserDep) -> UserRead:
-    assert user.id is not None
-    return UserRead(id=user.id, nickname=user.nickname)
+    return to_user_read(user)

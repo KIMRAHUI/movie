@@ -11,7 +11,7 @@ from backend.app.services.guard import (
     TokenBucketLimiter,
 )
 from backend.app.services.sentiment import CachedSentimentAnalyzer, LimitedSentimentAnalyzer
-from backend.tests.conftest import FakeSentimentAnalyzer
+from backend.tests.conftest import ADMIN_NICKNAME, FakeSentimentAnalyzer
 from backend.tests.helpers import auth_headers
 
 
@@ -102,7 +102,7 @@ def test_api_returns_429_with_retry_after_for_flood() -> None:
         return {"title": title, "release_date": "2019-05-30", "genres": ["드라마"]}
 
     with make_client(guard, clock) as client:
-        client.headers.update(auth_headers(client, "테스터"))
+        client.headers.update(auth_headers(client, ADMIN_NICKNAME))
         assert client.post("/api/v1/movies", json=movie("A")).status_code == 201
         assert client.post("/api/v1/movies", json=movie("B")).status_code == 201
         blocked = client.post("/api/v1/movies", json=movie("C"))
@@ -137,8 +137,9 @@ def test_duplicate_review_returns_409_then_allows_after_window() -> None:
     review = {"movie_id": 1, "author_name": "민수", "content": "정말 좋았어요"}
 
     with make_client(guard, clock) as client:
+        admin = auth_headers(client, ADMIN_NICKNAME)
         client.headers.update(auth_headers(client, "테스터"))
-        client.post("/api/v1/movies", json=movie)
+        client.post("/api/v1/movies", json=movie, headers=admin)
         assert client.post("/api/v1/reviews", json=review).status_code == 201
         assert client.post("/api/v1/reviews", json=review).status_code == 409
         # 내용이 다르면 새 리뷰
@@ -155,12 +156,14 @@ def test_failed_review_does_not_block_retry() -> None:
     review = {"movie_id": 999, "author_name": "민수", "content": "정말 좋았어요"}
 
     with make_client(guard, clock) as client:
+        admin = auth_headers(client, ADMIN_NICKNAME)
         client.headers.update(auth_headers(client, "테스터"))
         # 없는 영화(404)는 중복 기록을 남기지 않는다
         assert client.post("/api/v1/reviews", json=review).status_code == 404
         client.post(
             "/api/v1/movies",
             json={"title": "A", "release_date": "2020-01-01", "genres": ["드라마"]},
+            headers=admin,
         )
         ok = {**review, "movie_id": 1}
         assert client.post("/api/v1/reviews", json=ok).status_code == 201
