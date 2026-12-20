@@ -160,3 +160,64 @@ def test_deleting_movie_deletes_its_reviews(
 
     assert client.get(f"{REVIEWS}/{review['id']}").status_code == 404
     assert client.get(REVIEWS).json() == []
+
+
+def test_my_reviews_returns_only_mine_newest_first_with_movie_title(
+    client: TestClient, movie_id: int, admin_headers: dict[str, str]
+) -> None:
+    other_movie = client.post(
+        MOVIES, json={"title": "인터스텔라", "release_date": "2014-11-06"}, headers=admin_headers
+    ).json()["id"]
+    post_review(client, movie_id, "첫 번째 내 리뷰입니다")
+    post_review(client, other_movie, "두 번째 내 리뷰입니다")
+    other = auth_headers(client, "남계정")
+    client.post(
+        REVIEWS,
+        json={"movie_id": movie_id, "content": "남이 쓴 리뷰예요 정말 좋아요"},
+        headers=other,
+    )
+
+    response = client.get(f"{REVIEWS}/mine")
+
+    assert response.status_code == 200
+    assert response.headers["X-Total-Count"] == "2"
+    body = response.json()
+    assert [(r["movie_title"], r["content"]) for r in body] == [
+        ("인터스텔라", "두 번째 내 리뷰입니다"),
+        ("기생충", "첫 번째 내 리뷰입니다"),
+    ]
+
+
+def test_my_reviews_requires_login(client: TestClient) -> None:
+    client.headers.pop("Authorization")
+
+    assert client.get(f"{REVIEWS}/mine").status_code == 401
+
+
+def test_my_reviews_pagination(client: TestClient, movie_id: int) -> None:
+    for number in range(12):
+        post_review(client, movie_id, f"내 리뷰 번호 {number:02d}")
+
+    first = client.get(f"{REVIEWS}/mine", params={"skip": 0, "limit": 5})
+    last = client.get(f"{REVIEWS}/mine", params={"skip": 10, "limit": 5})
+
+    assert first.status_code == 200
+    assert first.headers["X-Total-Count"] == "12"
+    assert [r["content"] for r in first.json()] == [
+        f"내 리뷰 번호 {n:02d}" for n in range(11, 6, -1)
+    ]
+    assert last.headers["X-Total-Count"] == "12"
+    assert [r["content"] for r in last.json()] == ["내 리뷰 번호 01", "내 리뷰 번호 00"]
+
+
+def test_my_reviews_hides_removed_review_content(
+    client: TestClient, movie_id: int, admin_headers: dict[str, str]
+) -> None:
+    review = post_review(client, movie_id, "원래 리뷰 내용입니다")
+    assert client.post(f"{REVIEWS}/{review['id']}/remove", headers=admin_headers).status_code == 200
+
+    body = client.get(f"{REVIEWS}/mine").json()
+
+    assert len(body) == 1
+    assert body[0]["removed"] is True
+    assert body[0]["content"] == "신고로 삭제된 리뷰입니다."
