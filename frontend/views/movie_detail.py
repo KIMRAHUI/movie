@@ -25,6 +25,7 @@ from frontend.views import reviews
 DETAIL_PARAM = "movie"
 COMMENT_MAX = 500
 REVIEW_MAX = 1000  # 백엔드의 리뷰 길이 제한과 같은 값
+REMOVED_NOTICE = "신고로 삭제된 리뷰입니다."
 COMMENTS_PAGE = 5  # 댓글은 처음에 이만큼만 보이고, '더보기'를 누를 때마다 이만큼씩 늘어난다
 SHOW_ALL = 10**6
 REPORT_LIMIT = 3  # 백엔드의 신고 삭제 기준과 같은 값 (안내 문구용)
@@ -392,6 +393,11 @@ def render_review(review: Review) -> None:
     with st.container(border=True):
         sentiment = review["sentiment"]
         result = format_sentiment(sentiment["label"], sentiment["score"])
+        if review["removed"]:
+            st.caption(f"{review['author_name']} · {format_datetime(review['created_at'])}")
+            st.markdown(f":gray[{REMOVED_NOTICE}]")
+            render_review_delete(review)
+            return
         st.caption(f"{review['author_name']} · {format_datetime(review['created_at'])} · {result}")
         st.write(escape_markdown(review["content"]))
         render_comments(review)

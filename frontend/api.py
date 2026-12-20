@@ -4,11 +4,13 @@
 화면이 사용자에게 보여 줄 문장 하나만 받도록 한다.
 """
 
+from datetime import date
 from typing import Any, TypedDict, cast
 
 import httpx
 
 API_PREFIX = "/api/v1"
+ALL_MOVIES_PAGE = 100  # 백엔드가 한 번에 주는 최대 편수
 
 
 class Movie(TypedDict):
@@ -34,6 +36,8 @@ class TmdbItem(TypedDict):
     title: str
     release_date: str | None
     poster_url: str | None
+    registered: bool
+    movie_id: int | None
 
 
 class GenreCount(TypedDict):
@@ -57,6 +61,7 @@ class Review(TypedDict):
     content: str
     sentiment: Sentiment
     created_at: str
+    removed: bool
 
 
 class User(TypedDict):
@@ -168,13 +173,23 @@ class CineMoodApi:
         sort: str = "latest",
         genre: str | None = None,
         limit: int = 50,
+        skip: int = 0,
     ) -> list[Movie]:
-        params: dict[str, str | int] = {"sort": sort, "limit": limit}
+        params: dict[str, str | int] = {"sort": sort, "limit": limit, "skip": skip}
         if query:
             params["q"] = query
         if genre:
             params["genre"] = genre
         return cast(list[Movie], self._request("GET", f"{API_PREFIX}/movies", params=params))
+
+    def list_all_movies(self) -> list[Movie]:
+        """등록된 영화를 전부 가져온다. 서버가 한 번에 주는 100편씩 끝까지 넘긴다."""
+        movies: list[Movie] = []
+        while True:
+            page = self.list_movies(limit=ALL_MOVIES_PAGE, skip=len(movies))
+            movies.extend(page)
+            if len(page) < ALL_MOVIES_PAGE:
+                return movies
 
     def list_genres(self) -> list[GenreCount]:
         return cast(list[GenreCount], self._request("GET", f"{API_PREFIX}/genres"))
@@ -189,6 +204,14 @@ class CineMoodApi:
         return cast(
             list[TmdbItem],
             self._request("GET", f"{API_PREFIX}/tmdb/search", params={"q": query}),
+        )
+
+    def discover_tmdb(self, genre: str, page: int = 1) -> list[TmdbItem]:
+        return cast(
+            list[TmdbItem],
+            self._request(
+                "GET", f"{API_PREFIX}/tmdb/discover", params={"genre": genre, "page": page}
+            ),
         )
 
     def import_tmdb(self, tmdb_id: int) -> Movie:
@@ -234,6 +257,25 @@ class CineMoodApi:
         if movie_id is not None:
             params["movie_id"] = movie_id
         return cast(list[Review], self._request("GET", f"{API_PREFIX}/reviews", params=params))
+
+    def list_reviews_filtered(
+        self, movie_id: int | None, day: date | None, query: str | None, limit: int
+    ) -> tuple[list[Review], int]:
+        """최신순 리뷰를 limit개 가져온다. 영화·날짜·제목으로 거른다. (리뷰들, 전체 수)"""
+        params: dict[str, str | int] = {"limit": limit}
+        if query and query.strip():
+            params["q"] = query.strip()
+        if movie_id is not None:
+            params["movie_id"] = movie_id
+        if day is not None:
+            params["day"] = day.isoformat()
+        response = self._send("GET", f"{API_PREFIX}/reviews", params=params)
+        total = int(response.headers.get("X-Total-Count", 0))
+        return cast(list[Review], response.json()), total
+
+    def remove_review(self, review_id: int) -> Review:
+        """관리자가 리뷰를 신고 처리해 가린다."""
+        return cast(Review, self._request("POST", f"{API_PREFIX}/reviews/{review_id}/remove"))
 
     def list_reviews_page(
         self, movie_id: int, sort: str = "latest", page: int = 1, page_size: int = 5

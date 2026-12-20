@@ -122,25 +122,102 @@ def test_add_page_imports_from_tmdb(admin_api: CineMoodApi) -> None:
     app.text_input(key="tmdb_query").input("기생충")
     next(b for b in app.button if b.label == "TMDB에서 검색").click()
     app.run()
-    app.button(key="import_496243").click()
+    app.button(key="search_import_496243").click()
     app.run()
 
     assert not app.exception
     assert [movie["title"] for movie in admin_api.list_movies()] == ["기생충"]
 
 
-def test_add_page_shows_duplicate_import_error(admin_api: CineMoodApi) -> None:
+def test_imported_movie_is_locked_in_search_results(admin_api: CineMoodApi) -> None:
     app = run_page(ADD_PAGE, admin_api)
     app.text_input(key="tmdb_query").input("기생충")
     next(b for b in app.button if b.label == "TMDB에서 검색").click()
     app.run()
-    app.button(key="import_496243").click()
+    app.button(key="search_import_496243").click()
+    app.run()  # 가져오자마자 같은 화면에서 막힌 "등록됨" 버튼으로 바뀐다
+
+    assert not any(button.key == "search_import_496243" for button in app.button)
+    assert app.button(key="search_done_496243").disabled
+
+
+def test_search_marks_manually_added_movie_as_registered(admin_api: CineMoodApi) -> None:
+    admin_api.create_movie({"title": "기생충", "release_date": "2019-05-30"})
+    app = run_page(ADD_PAGE, admin_api)
+
+    app.text_input(key="tmdb_query").input("기생충")
+    next(b for b in app.button if b.label == "TMDB에서 검색").click()
     app.run()
 
-    app.button(key="import_496243").click()
+    assert app.button(key="search_done_496243").disabled
+
+
+def browse_keys(app: AppTest, prefix: str) -> list[str]:
+    return [str(button.key) for button in app.button if str(button.key).startswith(prefix)]
+
+
+def test_browse_tab_lists_genre_movies_and_imports_one(admin_api: CineMoodApi) -> None:
+    app = run_page(ADD_PAGE, admin_api)
+
+    app.selectbox(key="browse_genre").select("액션")
+    app.run()
+    import_keys = browse_keys(app, "browse_import_")
+    assert len(import_keys) == 5
+    app.button(key=import_keys[0]).click()
     app.run()
 
-    assert any("이미 등록된 영화입니다" in error.value for error in app.error)
+    assert not app.exception
+    assert len(admin_api.list_movies()) == 1
+    assert len(browse_keys(app, "browse_import_")) == 4
+    assert len(browse_keys(app, "browse_done_")) == 1
+
+
+def test_registered_movie_can_be_deleted_from_browse_tab(admin_api: CineMoodApi) -> None:
+    app = run_page(ADD_PAGE, admin_api)
+    app.button(key=browse_keys(app, "browse_import_")[0]).click()
+    app.run()
+    assert len(admin_api.list_movies()) == 1
+    done_key = browse_keys(app, "browse_done_")[0]
+    delete_key = done_key.replace("browse_done_", "browse_del_")
+
+    app.button(key=delete_key).click()
+    app.run()
+
+    assert not app.exception
+    assert admin_api.list_movies() == []
+    assert browse_keys(app, "browse_done_") == []
+    assert len(browse_keys(app, "browse_import_")) == 5
+
+
+def test_registered_movie_can_be_deleted_from_search_results(admin_api: CineMoodApi) -> None:
+    app = run_page(ADD_PAGE, admin_api)
+    app.text_input(key="tmdb_query").input("기생충")
+    next(b for b in app.button if b.label == "TMDB에서 검색").click()
+    app.run()
+    app.button(key="search_import_496243").click()
+    app.run()
+
+    app.button(key="search_del_496243").click()
+    app.run()
+
+    assert admin_api.list_movies() == []
+    assert app.button(key="search_import_496243")
+
+
+def test_browse_pages_and_resets_when_genre_changes(admin_api: CineMoodApi) -> None:
+    app = run_page(ADD_PAGE, admin_api)
+    first_page = browse_keys(app, "browse_import_")
+
+    app.button(key="browse_next").click()
+    app.run()
+    second_page = browse_keys(app, "browse_import_")
+    assert second_page and second_page != first_page
+    assert app.session_state["browse_page"] == 2
+
+    app.selectbox(key="browse_genre").select("SF")
+    app.run()
+    assert app.session_state["browse_page"] == 1
+    assert app.button(key="browse_prev").disabled
 
 
 def test_bulk_import_registers_movies_and_reports_counts(admin_api: CineMoodApi) -> None:

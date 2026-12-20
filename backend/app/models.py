@@ -88,6 +88,19 @@ class Review(ReviewBase, table=True):
     )
 
 
+class ReviewRemoval(SQLModel, table=True):
+    """관리자가 신고 처리해 가린 리뷰. reviews 테이블을 바꾸지 않으려고 따로 둔다.
+
+    행이 있으면 리뷰는 "신고로 삭제된 리뷰입니다"로 보이고 평점 계산에서도 빠진다.
+    """
+
+    __tablename__ = "review_removals"
+
+    review_id: int = Field(foreign_key="reviews.id", primary_key=True, ondelete="CASCADE")
+    removed_by: str = Field(max_length=50, description="신고 처리한 관리자 닉네임")
+    created_at: datetime = Field(default_factory=utcnow)
+
+
 class ReviewComment(SQLModel, table=True):
     """리뷰 댓글. parent_id가 비어 있으면 댓글, 있으면 그 댓글에 단 대댓글(깊이는 한 단계)."""
 
@@ -281,6 +294,9 @@ class ReviewRead(SQLModel):
     content: str
     sentiment: SentimentResult
     created_at: datetime
+    removed: bool = Field(
+        default=False, description="관리자가 신고 처리해 가린 리뷰인지. true면 content는 안내 문구"
+    )
 
 
 class CommentCreate(SQLModel):

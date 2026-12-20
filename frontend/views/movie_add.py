@@ -57,8 +57,28 @@ def render_manual_form() -> None:
     st.success(f"'{movie['title']}'을(를) 등록했습니다.")
 
 
-def render_tmdb_result(item: TmdbItem) -> None:
-    poster_col, info_col, button_col = st.columns([1, 4, 1], vertical_alignment="center")
+def delete_registered(item: TmdbItem) -> None:
+    """이미 등록된 영화를 지운다. 달린 리뷰와 댓글도 함께 지워진다."""
+    movie_id = item["movie_id"]
+    if movie_id is None:
+        return
+    try:
+        get_api().delete_movie(movie_id)
+    except ApiError as exc:
+        st.error(auth.error_text(exc))
+        return
+    item["registered"] = False  # 저장해 둔 검색 결과도 다시 "가져오기"로 돌린다
+    item["movie_id"] = None
+    st.toast(f"'{item['title']}'을(를) 삭제했어요.", icon=":material/delete:")
+    st.rerun()
+
+
+def render_tmdb_result(item: TmdbItem, scope: str) -> None:
+    """TMDB 영화 한 줄. 등록된 영화는 가져오기 대신 "등록됨"과 삭제 버튼을 보여 준다.
+
+    scope는 탭마다 위젯 키가 겹치지 않게 하는 접두어다.
+    """
+    poster_col, info_col, button_col = st.columns([1, 4, 2], vertical_alignment="center")
     with poster_col:
         if item["poster_url"]:
             st.image(item["poster_url"], width=70)
@@ -66,14 +86,29 @@ def render_tmdb_result(item: TmdbItem) -> None:
         st.markdown(f"**{escape_markdown(item['title'])}**")
         st.caption(format_year(item["release_date"]))
     with button_col:
-        clicked = st.button("가져오기", key=f"import_{item['tmdb_id']}")
+        if item["registered"]:
+            done_col, delete_col = st.columns(2)
+            with done_col:
+                st.button("등록됨", key=f"{scope}_done_{item['tmdb_id']}", disabled=True)
+            with delete_col, st.popover("삭제", key=f"{scope}_del_pop_{item['tmdb_id']}"):
+                st.caption("영화를 삭제할까요? 달린 리뷰와 댓글도 함께 삭제돼요.")
+                confirmed = st.button(
+                    "삭제하기", key=f"{scope}_del_{item['tmdb_id']}", type="primary"
+                )
+            if confirmed:
+                delete_registered(item)
+            return
+        clicked = st.button("가져오기", key=f"{scope}_import_{item['tmdb_id']}")
     if clicked:
         try:
             movie = get_api().import_tmdb(item["tmdb_id"])
         except ApiError as exc:
             st.error(auth.error_text(exc))
             return
-        st.success(f"'{movie['title']}'을(를) 등록했습니다.")
+        item["registered"] = True  # 저장해 둔 검색 결과도 "등록됨"으로 바꾼다
+        item["movie_id"] = movie["id"]
+        st.toast(f"'{movie['title']}'을(를) 등록했어요.", icon=":material/check_circle:")
+        st.rerun()  # 버튼은 클릭을 처리하기 전에 그려졌으니, 다시 그려서 "등록됨"으로 보이게 한다
 
 
 def render_tmdb_search() -> None:
@@ -95,7 +130,42 @@ def render_tmdb_search() -> None:
         st.info("검색 결과가 없습니다.")
         return
     for item in results:
-        render_tmdb_result(item)
+        render_tmdb_result(item, scope="search")
+
+
+BROWSE_GENRE_KEY = "browse_genre"
+BROWSE_PAGE_KEY = "browse_page"
+BROWSE_LAST_GENRE_KEY = "browse_last_genre"
+MAX_BROWSE_PAGE = 20  # 백엔드가 받는 페이지 상한과 같다
+
+
+def render_browse() -> None:
+    """장르를 고르면 TMDB의 인기 영화를 보여 주고, 마음에 드는 영화만 골라 가져온다."""
+    genre = st.selectbox("장르", GENRES, key=BROWSE_GENRE_KEY)
+    if st.session_state.get(BROWSE_LAST_GENRE_KEY) != genre:  # 장르를 바꾸면 첫 페이지부터
+        st.session_state[BROWSE_LAST_GENRE_KEY] = genre
+        st.session_state[BROWSE_PAGE_KEY] = 1
+    page: int = st.session_state.setdefault(BROWSE_PAGE_KEY, 1)
+
+    try:
+        items = get_api().discover_tmdb(genre, page)
+    except ApiError as exc:
+        st.error(str(exc))
+        return
+    if not items:
+        st.info("더 보여 줄 영화가 없습니다.")
+    for item in items:
+        render_tmdb_result(item, scope="browse")
+
+    _, prev_col, next_col, _ = st.columns([5, 1, 1, 5])  # 가운데에 나란히
+    with prev_col:
+        if st.button("이전", key="browse_prev", disabled=page <= 1):
+            st.session_state[BROWSE_PAGE_KEY] = page - 1
+            st.rerun()
+    with next_col:
+        if st.button("다음", key="browse_next", disabled=page >= MAX_BROWSE_PAGE or not items):
+            st.session_state[BROWSE_PAGE_KEY] = page + 1
+            st.rerun()
 
 
 CATEGORY_LABELS = {
@@ -147,7 +217,9 @@ def render() -> None:
     if not auth.is_admin():
         st.warning("관리자만 영화를 추가할 수 있어요.")
         return
-    manual_tab, tmdb_tab = st.tabs(["직접 입력", "TMDB에서 가져오기"])
+    manual_tab, tmdb_tab, browse_tab = st.tabs(
+        ["직접 입력", "TMDB에서 가져오기", "장르별 둘러보기"]
+    )
     with manual_tab:
         render_manual_form()
     with tmdb_tab:
@@ -156,3 +228,5 @@ def render() -> None:
         st.subheader("제목으로 검색")
         render_tmdb_search()
         st.caption("영화 정보는 TMDB에서 제공합니다.")
+    with browse_tab:
+        render_browse()

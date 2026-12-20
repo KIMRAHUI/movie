@@ -508,3 +508,19 @@ def test_movie_delete_button_is_visible_only_for_admin_and_deletes_movie(
 
     assert not app.exception
     assert admin_api.list_movies() == []
+
+
+def test_removed_review_shows_notice_without_comments_or_edit(
+    admin_api: CineMoodApi, api: CineMoodApi
+) -> None:
+    movie_id, review_id = setup_review(admin_api, api)
+    admin_api.remove_review(review_id)
+
+    app = open_detail(api, movie_id)
+
+    assert not app.exception
+    assert any("신고로 삭제된 리뷰입니다." in md.value for md in app.markdown)
+    assert not any("반전이 대단한" in md.value for md in app.markdown)
+    assert not any(button.key == f"toggle_{review_id}" for button in app.button)
+    assert not [t for t in app.text_area if str(t.key).startswith("review_edit_")]
+    assert any(button.key == f"review_del_{review_id}" for button in app.button)

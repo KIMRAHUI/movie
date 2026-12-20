@@ -4,7 +4,7 @@ import logging
 from typing import Annotated, Literal
 
 from fastapi import APIRouter, Depends, HTTPException, Query, Request, status
-from sqlalchemy import func
+from sqlalchemy import ColumnElement, func
 from sqlmodel import Session, col, select
 
 from backend.app.db import SessionDep
@@ -18,11 +18,12 @@ from backend.app.models import (
     RatingRead,
     Review,
     ReviewRead,
+    ReviewRemoval,
     SentimentLabel,
     SimilarMovieRead,
     TrailerRead,
 )
-from backend.app.routers.reviews import to_review_read
+from backend.app.routers.reviews import removed_review_ids, to_review_read
 from backend.app.services.similarity import MovieFeatures, rank_similar
 from backend.app.services.tmdb import MovieCatalog, TmdbError
 
@@ -31,13 +32,18 @@ logger = logging.getLogger(__name__)
 router = APIRouter(prefix="/movies", tags=["movies"])
 
 
+def not_removed() -> ColumnElement[bool]:
+    """관리자가 신고 처리해 가린 리뷰는 평점 계산에서 뺀다."""
+    return col(Review.id).not_in(select(ReviewRemoval.review_id))
+
+
 def rating_stats(session: Session, movie_ids: list[int]) -> dict[int, tuple[float, int]]:
     """영화별 (평균 감성 점수, 리뷰 수)를 한 번의 GROUP BY 쿼리로 구한다."""
     if not movie_ids:
         return {}
     rows = session.exec(
         select(Review.movie_id, func.avg(Review.sentiment_score), func.count())
-        .where(col(Review.movie_id).in_(movie_ids))
+        .where(col(Review.movie_id).in_(movie_ids), not_removed())
         .group_by(col(Review.movie_id))
     ).all()
     return {movie_id: (round(float(avg), 1), int(count)) for movie_id, avg, count in rows}
@@ -204,7 +210,8 @@ def list_movie_reviews(
         .offset(skip)
         .limit(limit)
     ).all()
-    return [to_review_read(review, movie.title) for review in reviews]
+    removed = removed_review_ids(session, (review.id for review in reviews if review.id))
+    return [to_review_read(review, movie.title, 0, review.id in removed) for review in reviews]
 
 
 @router.get(
@@ -217,7 +224,9 @@ def list_movie_reviews(
 )
 def get_movie_rating(movie_id: int, session: SessionDep) -> RatingRead:
     get_movie_or_404(session, movie_id)
-    labels = session.exec(select(Review.sentiment_label).where(Review.movie_id == movie_id)).all()
+    labels = session.exec(
+        select(Review.sentiment_label).where(Review.movie_id == movie_id, not_removed())
+    ).all()
     stats = rating_stats(session, [movie_id]).get(movie_id)
     if not labels or stats is None:
         return RatingRead(movie_id=movie_id, rating=None, review_count=0, positive_ratio=None)

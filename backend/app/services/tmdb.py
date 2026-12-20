@@ -40,6 +40,8 @@ class TmdbSearchItem(BaseModel):
     title: str
     release_date: date | None = None
     poster_url: str | None = None
+    registered: bool = False  # 우리 DB에 이미 있는 영화인지 (TMDB에서 온 값이 아니라 API가 채운다)
+    movie_id: int | None = None  # 이미 등록된 영화면 우리 DB의 id (삭제할 때 쓴다)
 
 
 class MovieCatalog(Protocol):
