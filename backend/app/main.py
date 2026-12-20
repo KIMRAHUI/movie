@@ -12,7 +12,7 @@ from sqlmodel import Session
 from backend.app.config import DEFAULT_SECRET_KEY, Settings, get_settings
 from backend.app.db import build_engine, create_db_and_tables
 from backend.app.logging_config import setup_logging
-from backend.app.routers import auth, comments, genres, movies, reviews, tmdb
+from backend.app.routers import auth, comments, genres, movies, reviews, tmdb, watchlist
 from backend.app.routers import sentiment as sentiment_api  # 파라미터 이름 sentiment와 충돌 방지
 from backend.app.seed import seed_admin_user, seed_demo_data
 from backend.app.services.guard import (
@@ -35,6 +35,7 @@ CLIENT_ID_HEADER = "x-client-id"
 TAGS_METADATA = [
     {"name": "auth", "description": "회원가입·로그인 (닉네임+비밀번호, JWT 토큰)"},
     {"name": "movies", "description": "영화 등록·조회·삭제"},
+    {"name": "watchlist", "description": "보고싶은 영화 담기·취소·목록 (로그인 필요)"},
     {"name": "genres", "description": "장르별 영화 수"},
     {"name": "reviews", "description": "리뷰 등록(로그인 필요, 감성분석 자동 실행)·조회·수정·삭제"},
     {
@@ -178,6 +179,7 @@ def create_app(
 
     app.include_router(auth.router, prefix=API_PREFIX)
     app.include_router(movies.router, prefix=API_PREFIX)
+    app.include_router(watchlist.router, prefix=API_PREFIX)
     app.include_router(genres.router, prefix=API_PREFIX)
     app.include_router(reviews.router, prefix=API_PREFIX)
     app.include_router(comments.router, prefix=API_PREFIX)

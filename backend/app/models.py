@@ -148,6 +148,18 @@ class CommentReport(SQLModel, table=True):
     created_at: datetime = Field(default_factory=utcnow)
 
 
+class WatchlistItem(SQLModel, table=True):
+    """보고싶은 영화 담기. 한 사용자는 같은 영화를 한 번만 담을 수 있다."""
+
+    __tablename__ = "watchlist"
+    __table_args__ = (UniqueConstraint("user_id", "movie_id"),)
+
+    id: int | None = Field(default=None, primary_key=True)
+    user_id: int = Field(foreign_key="users.id", index=True, ondelete="CASCADE")
+    movie_id: int = Field(foreign_key="movies.id", index=True, ondelete="CASCADE")
+    created_at: datetime = Field(default_factory=utcnow, index=True)
+
+
 # 요청·응답
 class MovieCreate(MovieBase):
     """영화 등록 요청. 미션 필수 입력: 제목, 개봉일, 감독, 장르, 포스터 URL."""
