@@ -221,6 +221,43 @@ def list_reviews(
 
 
 @router.get(
+    "/mine",
+    response_model=list[ReviewRead],
+    summary="내가 쓴 리뷰 모아보기",
+    description="로그인한 사용자가 쓴 리뷰를 최신순으로 돌려줍니다. "
+    "skip·limit으로 페이지를 넘기고, 전체 개수는 X-Total-Count 헤더에 담깁니다. "
+    "관리자가 신고 처리한 리뷰는 removed가 true이고 내용이 안내 문구로 바뀌어 나옵니다.",
+    responses={401: {"description": "로그인 필요"}},
+)
+def list_my_reviews(
+    session: SessionDep,
+    response: Response,
+    user: CurrentUserDep,
+    skip: Annotated[int, Query(ge=0)] = 0,
+    limit: Annotated[int, Query(ge=1, le=100)] = 10,
+) -> list[ReviewRead]:
+    counts = comment_count_subquery()
+    comment_count = func.coalesce(counts.c.comment_count, 0)
+    rows = session.exec(
+        select(Review, Movie.title, comment_count)
+        .join(Movie)
+        .outerjoin(counts, counts.c.review_id == Review.id)
+        .where(Review.author_name == user.nickname)
+        .order_by(col(Review.created_at).desc(), col(Review.id).desc())
+        .offset(skip)
+        .limit(limit)
+    ).all()
+    total = session.exec(
+        select(func.count()).select_from(Review).where(Review.author_name == user.nickname)
+    ).one()
+    response.headers["X-Total-Count"] = str(total)
+    removed = removed_review_ids(session, (review.id for review, _, _ in rows if review.id))
+    return [
+        to_review_read(review, title, count, review.id in removed) for review, title, count in rows
+    ]
+
+
+@router.get(
     "/{review_id}",
     response_model=ReviewRead,
     summary="특정 리뷰 조회",

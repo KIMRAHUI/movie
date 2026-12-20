@@ -300,6 +300,16 @@ class CineMoodApi:
         total = int(response.headers.get("X-Total-Count", 0))
         return cast(list[Review], response.json()), total
 
+    def list_my_reviews_page(self, page: int = 1, page_size: int = 10) -> tuple[list[Review], int]:
+        """내가 쓴 리뷰를 한 페이지만 가져온다. (이 페이지의 리뷰들, 전체 리뷰 수)"""
+        params: dict[str, int] = {
+            "skip": (page - 1) * page_size,
+            "limit": page_size,
+        }
+        response = self._send("GET", f"{API_PREFIX}/reviews/mine", params=params)
+        total = int(response.headers.get("X-Total-Count", 0))
+        return cast(list[Review], response.json()), total
+
     def get_movie(self, movie_id: int) -> Movie:
         return cast(Movie, self._request("GET", f"{API_PREFIX}/movies/{movie_id}"))
 
