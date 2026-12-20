@@ -6,14 +6,16 @@ from datetime import date
 import pytest
 from fastapi.testclient import TestClient
 
+from backend.app.config import get_settings
 from backend.app.db import build_engine
 from backend.app.main import create_app
 from backend.app.models import MovieCreate, SentimentResult
 from backend.app.services.sentiment import CachedSentimentAnalyzer, to_result
 from backend.app.services.tmdb import TmdbNotFoundError, TmdbSearchItem
-from backend.tests.helpers import auth_headers
+from backend.tests.helpers import PASSWORD, auth_headers
 
 DEFAULT_NICKNAME = "테스터"
+ADMIN_NICKNAME = "관리자"
 
 
 class FakeSentimentAnalyzer:
@@ -72,6 +74,16 @@ class FakeCatalog:
         )
 
 
+@pytest.fixture(autouse=True)
+def admin_settings(monkeypatch: pytest.MonkeyPatch) -> Iterator[None]:
+    """테스트마다 관리자 환경 변수를 설정하고 설정 캐시를 비운다."""
+    monkeypatch.setenv("ADMIN_NICKNAMES", ADMIN_NICKNAME)
+    monkeypatch.setenv("ADMIN_PASSWORD", PASSWORD)
+    get_settings.cache_clear()
+    yield
+    get_settings.cache_clear()
+
+
 @pytest.fixture
 def sentiment() -> CachedSentimentAnalyzer:
     return CachedSentimentAnalyzer(FakeSentimentAnalyzer())
@@ -87,11 +99,27 @@ def client(sentiment: CachedSentimentAnalyzer) -> Iterator[TestClient]:
 
 
 @pytest.fixture
-def movie_id(client: TestClient) -> int:
+def admin_headers(client: TestClient) -> dict[str, str]:
+    """관리자 계정으로 로그인한 Authorization 헤더."""
+    return auth_headers(client, ADMIN_NICKNAME)
+
+
+@pytest.fixture
+def admin_client(sentiment: CachedSentimentAnalyzer) -> Iterator[TestClient]:
+    """관리자로 로그인한 상태의 테스트 클라이언트."""
+    app = create_app(engine=build_engine("sqlite://"), sentiment=sentiment, catalog=FakeCatalog())
+    with TestClient(app) as test_client:
+        test_client.headers.update(auth_headers(test_client, ADMIN_NICKNAME))
+        yield test_client
+
+
+@pytest.fixture
+def movie_id(client: TestClient, admin_headers: dict[str, str]) -> int:
     """리뷰 테스트용 영화 한 편을 등록하고 id를 돌려준다."""
     response = client.post(
         "/api/v1/movies",
         json={"title": "기생충", "release_date": "2019-05-30", "genres": ["드라마"]},
+        headers=admin_headers,
     )
     movie_id: int = response.json()["id"]
     return movie_id

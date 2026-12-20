@@ -7,11 +7,27 @@ import pytest
 from fastapi.testclient import TestClient
 from streamlit.testing.v1 import AppTest
 
+from backend.app.config import get_settings
 from backend.app.db import build_engine
 from backend.app.main import create_app
 from backend.app.services.sentiment import CachedSentimentAnalyzer
 from backend.tests.conftest import FakeCatalog, FakeSentimentAnalyzer
 from frontend.api import ApiError, CineMoodApi
+
+PASSWORD = "pass1234"
+DEFAULT_NICKNAME = "테스터"
+ADMIN_NICKNAME = "관리자"
+ApiFactory = Callable[..., CineMoodApi]
+
+
+@pytest.fixture(autouse=True)
+def admin_settings(monkeypatch: pytest.MonkeyPatch) -> Iterator[None]:
+    """테스트마다 관리자 환경 변수를 설정하고 설정 캐시를 비운다."""
+    monkeypatch.setenv("ADMIN_NICKNAMES", ADMIN_NICKNAME)
+    monkeypatch.setenv("ADMIN_PASSWORD", PASSWORD)
+    get_settings.cache_clear()
+    yield
+    get_settings.cache_clear()
 
 
 @pytest.fixture
@@ -26,16 +42,13 @@ def backend() -> Iterator[TestClient]:
         yield client
 
 
-PASSWORD = "pass1234"
-DEFAULT_NICKNAME = "테스터"
-ApiFactory = Callable[..., CineMoodApi]
-
-
 def attach(app: AppTest, api: CineMoodApi) -> AppTest:
     """AppTest 세션에 백엔드 클라이언트를 넣는다. 로그인한 클라이언트면 화면 상태도 맞춰 준다."""
     app.session_state["api"] = api
     if api.token:
-        app.session_state["auth_user"] = api.me()
+        user = api.me()
+        app.session_state["auth_user"] = user
+        app.session_state["is_admin"] = bool(user["is_admin"])
     app.session_state["auth_restored"] = True  # 쿠키로 로그인을 되살리는 단계는 건너뛴다
     return app
 
@@ -81,8 +94,14 @@ def make_api(backend: TestClient) -> ApiFactory:
 
 @pytest.fixture
 def api(make_api: ApiFactory) -> CineMoodApi:
-    """'테스터'로 로그인한 클라이언트."""
+    """'테스터'로 로그인한 일반 사용자 클라이언트."""
     return make_api(DEFAULT_NICKNAME)
+
+
+@pytest.fixture
+def admin_api(make_api: ApiFactory) -> CineMoodApi:
+    """관리자로 로그인한 클라이언트."""
+    return make_api(ADMIN_NICKNAME)
 
 
 @pytest.fixture

@@ -163,3 +163,19 @@ def test_expired_token_clears_login_and_explains(
     assert auth.EXPIRED_MESSAGE in [md.value for md in app.markdown]
     assert auth.USER_KEY not in app.session_state
     assert api.token is None
+
+
+def test_admin_login_sets_is_admin_and_logout_clears_it(anonymous_api: CineMoodApi) -> None:
+    app = run_sidebar(anonymous_api)
+
+    app.text_input(key="login_nickname").input("관리자")
+    app.text_input(key="login_password").input("pass1234")
+    next(b for b in app.button if b.label == "로그인").click()
+    app.run()
+
+    assert app.session_state[auth.IS_ADMIN_KEY] is True
+
+    app.button(key="logout").click()
+    app.run()
+
+    assert auth.IS_ADMIN_KEY not in app.session_state

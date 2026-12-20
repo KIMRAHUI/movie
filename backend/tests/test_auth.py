@@ -102,8 +102,10 @@ def test_다른_키로_서명한_토큰은_거절된다(client: TestClient) -> N
     assert client.get(ME, headers={"Authorization": f"Bearer {forged}"}).status_code == 401
 
 
-def test_쓰기는_로그인해야_하고_조회는_로그인_없이_된다(client: TestClient) -> None:
-    movie = client.post("/api/v1/movies", json={"title": "기생충"}).json()
+def test_쓰기는_로그인해야_하고_조회는_로그인_없이_된다(
+    client: TestClient, admin_headers: dict[str, str]
+) -> None:
+    movie = client.post("/api/v1/movies", json={"title": "기생충"}, headers=admin_headers).json()
     client.headers.pop("Authorization")
 
     assert client.get("/api/v1/movies").status_code == 200
@@ -116,8 +118,10 @@ def test_쓰기는_로그인해야_하고_조회는_로그인_없이_된다(clie
     assert client.post("/api/v1/tmdb/import-bulk", json={"count": 1}).status_code == 401
 
 
-def test_리뷰_작성자는_로그인한_닉네임이다(client: TestClient) -> None:
-    movie = client.post("/api/v1/movies", json={"title": "기생충"}).json()
+def test_리뷰_작성자는_로그인한_닉네임이다(
+    client: TestClient, admin_headers: dict[str, str]
+) -> None:
+    movie = client.post("/api/v1/movies", json={"title": "기생충"}, headers=admin_headers).json()
 
     review = client.post(
         "/api/v1/reviews",
@@ -125,3 +129,22 @@ def test_리뷰_작성자는_로그인한_닉네임이다(client: TestClient) ->
     ).json()
 
     assert review["author_name"] == "테스터"
+
+
+def test_관리자_닉네임은_회원가입할_수_없다(client: TestClient) -> None:
+    response = signup(client, nickname="관리자")
+
+    assert response.status_code == 409
+    assert response.json()["detail"] == "사용할 수 없는 닉네임입니다"
+
+
+def test_로그인과_내_정보에_관리자_여부가_포함된다(
+    client: TestClient, admin_headers: dict[str, str]
+) -> None:
+    normal_me = client.get(ME).json()
+    admin_me = client.get(ME, headers=admin_headers).json()
+    admin_login = client.post(LOGIN, json={"nickname": "관리자", "password": "pass1234"}).json()
+
+    assert normal_me["is_admin"] is False
+    assert admin_me["is_admin"] is True
+    assert admin_login["user"]["is_admin"] is True

@@ -1,5 +1,9 @@
 """Streamlit AppTest로 페이지를 실제로 실행해 본다. 백엔드는 진짜 FastAPI 앱이다."""
 
+from typing import Any
+
+import pytest
+import streamlit as st
 from streamlit.testing.v1 import AppTest
 
 from frontend.api import CineMoodApi
@@ -33,9 +37,9 @@ def test_list_page_shows_empty_message(api: CineMoodApi) -> None:
     assert subheaders(app) == []  # 영화가 없으면 줄도 없다
 
 
-def test_home_shows_recent_popular_and_genre_rows(api: CineMoodApi) -> None:
-    add_reviewed_movie(api, "기생충", ["드라마", "스릴러"], reviews=2)
-    add_reviewed_movie(api, "인터스텔라", ["SF", "드라마"], reviews=0)
+def test_home_shows_recent_popular_and_genre_rows(admin_api: CineMoodApi, api: CineMoodApi) -> None:
+    add_reviewed_movie(admin_api, "기생충", ["드라마", "스릴러"], reviews=2)
+    add_reviewed_movie(admin_api, "인터스텔라", ["SF", "드라마"], reviews=0)
 
     app = run_page(LIST_PAGE, api)
 
@@ -48,17 +52,21 @@ def test_home_shows_recent_popular_and_genre_rows(api: CineMoodApi) -> None:
     assert "아직 리뷰가 없어요" in captions  # 인터스텔라
 
 
-def test_home_hides_popular_row_when_nobody_reviewed(api: CineMoodApi) -> None:
-    add_reviewed_movie(api, "인터스텔라", ["SF"], reviews=0)
+def test_home_hides_popular_row_when_nobody_reviewed(
+    admin_api: CineMoodApi, api: CineMoodApi
+) -> None:
+    add_reviewed_movie(admin_api, "인터스텔라", ["SF"], reviews=0)
 
     app = run_page(LIST_PAGE, api)
 
     assert subheaders(app) == ["최근 등록", "SF"]
 
 
-def test_search_switches_to_grid_with_matches_only(api: CineMoodApi) -> None:
-    add_reviewed_movie(api, "기생충", ["드라마"], reviews=1)
-    add_reviewed_movie(api, "인터스텔라", ["SF"], reviews=1)
+def test_search_switches_to_grid_with_matches_only(
+    admin_api: CineMoodApi, api: CineMoodApi
+) -> None:
+    add_reviewed_movie(admin_api, "기생충", ["드라마"], reviews=1)
+    add_reviewed_movie(admin_api, "인터스텔라", ["SF"], reviews=1)
     app = run_page(LIST_PAGE, api)
 
     app.text_input(key="list_query").input("인터")
@@ -70,9 +78,9 @@ def test_search_switches_to_grid_with_matches_only(api: CineMoodApi) -> None:
     assert any("총 1편" in caption.value for caption in app.caption)
 
 
-def test_all_view_sorts_by_popularity(api: CineMoodApi) -> None:
-    add_reviewed_movie(api, "조용한 영화", ["드라마"], reviews=1)
-    add_reviewed_movie(api, "인기 영화", ["드라마"], reviews=3)
+def test_all_view_sorts_by_popularity(admin_api: CineMoodApi, api: CineMoodApi) -> None:
+    add_reviewed_movie(admin_api, "조용한 영화", ["드라마"], reviews=1)
+    add_reviewed_movie(admin_api, "인기 영화", ["드라마"], reviews=3)
     app = run_page(LIST_PAGE, api)
 
     app.radio(key="list_mode").set_value("전체 보기")
@@ -84,8 +92,8 @@ def test_all_view_sorts_by_popularity(api: CineMoodApi) -> None:
     assert titles == ["**인기 영화**", "**조용한 영화**"]
 
 
-def test_add_page_registers_movie_from_form(api: CineMoodApi) -> None:
-    app = run_page(ADD_PAGE, api)
+def test_add_page_registers_movie_from_form(admin_api: CineMoodApi) -> None:
+    app = run_page(ADD_PAGE, admin_api)
 
     app.text_input(key="form_title").input("인터스텔라")
     app.text_input(key="form_director").input("크리스토퍼 놀란")
@@ -94,22 +102,22 @@ def test_add_page_registers_movie_from_form(api: CineMoodApi) -> None:
     app.run()
 
     assert not app.exception
-    assert [movie["title"] for movie in api.list_movies()] == ["인터스텔라"]
+    assert [movie["title"] for movie in admin_api.list_movies()] == ["인터스텔라"]
     assert any("등록했습니다" in success.value for success in app.success)
 
 
-def test_add_page_requires_title(api: CineMoodApi) -> None:
-    app = run_page(ADD_PAGE, api)
+def test_add_page_requires_title(admin_api: CineMoodApi) -> None:
+    app = run_page(ADD_PAGE, admin_api)
 
     app.button[0].click()
     app.run()
 
     assert any("제목을 입력해 주세요" in error.value for error in app.error)
-    assert api.list_movies() == []
+    assert admin_api.list_movies() == []
 
 
-def test_add_page_imports_from_tmdb(api: CineMoodApi) -> None:
-    app = run_page(ADD_PAGE, api)
+def test_add_page_imports_from_tmdb(admin_api: CineMoodApi) -> None:
+    app = run_page(ADD_PAGE, admin_api)
 
     app.text_input(key="tmdb_query").input("기생충")
     next(b for b in app.button if b.label == "TMDB에서 검색").click()
@@ -118,11 +126,11 @@ def test_add_page_imports_from_tmdb(api: CineMoodApi) -> None:
     app.run()
 
     assert not app.exception
-    assert [movie["title"] for movie in api.list_movies()] == ["기생충"]
+    assert [movie["title"] for movie in admin_api.list_movies()] == ["기생충"]
 
 
-def test_add_page_shows_duplicate_import_error(api: CineMoodApi) -> None:
-    app = run_page(ADD_PAGE, api)
+def test_add_page_shows_duplicate_import_error(admin_api: CineMoodApi) -> None:
+    app = run_page(ADD_PAGE, admin_api)
     app.text_input(key="tmdb_query").input("기생충")
     next(b for b in app.button if b.label == "TMDB에서 검색").click()
     app.run()
@@ -135,8 +143,8 @@ def test_add_page_shows_duplicate_import_error(api: CineMoodApi) -> None:
     assert any("이미 등록된 영화입니다" in error.value for error in app.error)
 
 
-def test_bulk_import_registers_movies_and_reports_counts(api: CineMoodApi) -> None:
-    app = run_page(ADD_PAGE, api)
+def test_bulk_import_registers_movies_and_reports_counts(admin_api: CineMoodApi) -> None:
+    app = run_page(ADD_PAGE, admin_api)
     app.slider(key="bulk_count").set_value(3)
 
     next(button for button in app.button if button.label == "가져오기").click()
@@ -144,11 +152,13 @@ def test_bulk_import_registers_movies_and_reports_counts(api: CineMoodApi) -> No
 
     assert not app.exception
     assert any("3편을 등록했어요" in success.value for success in app.success)
-    assert len(api.list_movies()) == 3
+    assert len(admin_api.list_movies()) == 3
 
 
-def test_detail_opens_from_card_and_back_button_returns_to_list(api: CineMoodApi) -> None:
-    movie_id = add_reviewed_movie(api, "기생충", ["드라마"], reviews=1)
+def test_detail_opens_from_card_and_back_button_returns_to_list(
+    admin_api: CineMoodApi, api: CineMoodApi
+) -> None:
+    movie_id = add_reviewed_movie(admin_api, "기생충", ["드라마"], reviews=1)
     app = run_page(LIST_PAGE, api)
 
     app.button(key=f"recent_{movie_id}").click()
@@ -164,8 +174,10 @@ def test_detail_opens_from_card_and_back_button_returns_to_list(api: CineMoodApi
     assert subheaders(app)[0] == "최근 등록"
 
 
-def test_movie_without_poster_gets_placeholder_image(api: CineMoodApi) -> None:
-    api.create_movie({"title": "포스터 없는 영화"})
+def test_movie_without_poster_gets_placeholder_image(
+    admin_api: CineMoodApi, api: CineMoodApi
+) -> None:
+    admin_api.create_movie({"title": "포스터 없는 영화"})
 
     app = run_page(LIST_PAGE, api)
 
@@ -179,3 +191,38 @@ def test_add_page_asks_visitors_to_log_in_first(anonymous_api: CineMoodApi) -> N
     assert not app.exception
     assert not app.text_input  # 폼이 없다
     assert any("로그인한 사람만" in caption.value for caption in app.caption)
+
+
+def test_add_page_blocks_non_admin_user(api: CineMoodApi) -> None:
+    app = run_page(ADD_PAGE, api)
+
+    assert not app.exception
+    assert not app.text_input
+    assert any("관리자만" in warning.value for warning in app.warning)
+
+
+def test_navigation_shows_add_page_only_for_admin(
+    monkeypatch: pytest.MonkeyPatch,
+    admin_api: CineMoodApi,
+    api: CineMoodApi,
+    anonymous_api: CineMoodApi,
+) -> None:
+    seen: list[list[str]] = []
+    real_navigation = st.navigation
+
+    def spy_navigation(pages: Any, *args: Any, **kwargs: Any) -> Any:
+        seen.append([page.title for page in pages])
+        return real_navigation(pages, *args, **kwargs)
+
+    monkeypatch.setattr(st, "navigation", spy_navigation)
+    for client_api in (admin_api, api, anonymous_api):
+        app = AppTest.from_file("../app.py")
+        attach(app, client_api)
+        app.run()
+        assert not app.exception
+
+    assert seen == [
+        ["영화 목록", "영화 추가", "리뷰"],
+        ["영화 목록", "리뷰"],
+        ["영화 목록", "리뷰"],
+    ]
