@@ -524,3 +524,30 @@ def test_removed_review_shows_notice_without_comments_or_edit(
     assert not any(button.key == f"toggle_{review_id}" for button in app.button)
     assert not [t for t in app.text_area if str(t.key).startswith("review_edit_")]
     assert any(button.key == f"review_del_{review_id}" for button in app.button)
+
+
+def test_watchlist_toggle_button_works_only_for_logged_in_users(
+    admin_api: CineMoodApi, api: CineMoodApi, anonymous_api: CineMoodApi
+) -> None:
+    movie = admin_api.create_movie({"title": "보고싶은 영화"})
+
+    anon_app = open_detail(anonymous_api, movie["id"])
+    assert f"watchlist_toggle_{movie['id']}" not in [b.key for b in anon_app.button]
+
+    app = open_detail(api, movie["id"])
+    toggle = app.button(key=f"watchlist_toggle_{movie['id']}")
+    assert toggle.label == "담기"
+
+    toggle.click()
+    app.run()
+
+    assert not app.exception
+    assert [m["id"] for m in api.list_watchlist()] == [movie["id"]]
+    assert app.button(key=f"watchlist_toggle_{movie['id']}").label == "담기 취소"
+
+    app.button(key=f"watchlist_toggle_{movie['id']}").click()
+    app.run()
+
+    assert not app.exception
+    assert api.list_watchlist() == []
+    assert app.button(key=f"watchlist_toggle_{movie['id']}").label == "담기"

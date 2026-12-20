@@ -11,7 +11,7 @@ import streamlit as st  # noqa: E402
 
 from frontend import auth  # noqa: E402
 from frontend.session import keep_client_id, show_backend_status  # noqa: E402
-from frontend.views import movie_add, movie_list, reviews  # noqa: E402
+from frontend.views import movie_add, movie_list, my_page, reviews  # noqa: E402
 
 st.set_page_config(page_title="CineMood", page_icon=":material/movie:", layout="wide")
 
@@ -39,5 +39,6 @@ if auth.is_admin():
 pages.append(
     st.Page(reviews.render, title="리뷰", icon=":material/rate_review:", url_path="reviews")
 )
+pages.append(st.Page(my_page.render, title="내 영화", icon=":material/bookmark:", url_path="my"))
 navigation = st.navigation(pages)
 navigation.run()

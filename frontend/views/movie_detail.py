@@ -502,6 +502,36 @@ def render_movie_delete(movie: Movie) -> None:
         delete_movie(movie["id"])
 
 
+def render_watchlist_button(movie: Movie) -> None:
+    """로그인한 사용자에게만 보이는 담기·담기 취소 토글 버튼."""
+    if auth.current_user() is None:
+        return
+    try:
+        saved_ids = {item["id"] for item in get_api().list_watchlist()}
+    except ApiError as exc:
+        st.error(auth.error_text(exc))
+        return
+    saved = movie["id"] in saved_ids
+    label = "담기 취소" if saved else "담기"
+    icon = ":material/bookmark_remove:" if saved else ":material/bookmark_add:"
+    if st.button(
+        label,
+        key=f"watchlist_toggle_{movie['id']}",
+        icon=icon,
+        type="secondary" if saved else "primary",
+    ):
+        action = "담기 취소" if saved else "담기"
+        call = (
+            (lambda: get_api().remove_watchlist(movie["id"]))
+            if saved
+            else (lambda: get_api().add_watchlist(movie["id"]))
+        )
+        if run_action(action, call):
+            toast = "담기 목록에서 뺐어요." if saved else "내 영화에 담았어요."
+            st.toast(toast, icon=icon)
+            st.rerun()
+
+
 def render_info(movie: Movie) -> None:
     """왼쪽: 포스터, 제목, 연도·감독, 뱃지, 줄거리. 오른쪽: 포스터와 같은 높이의 예고편."""
     poster_col, video_col = st.columns([2, 5], gap="large")
@@ -510,9 +540,11 @@ def render_info(movie: Movie) -> None:
         st.subheader(escape_markdown(movie["title"]), anchor=False)
         st.caption(format_year(movie["release_date"]) + " · " + (movie["director"] or "감독 미상"))
         render_badges(movie)
+        with st.container(horizontal=True, gap="small"):
+            render_watchlist_button(movie)
+            render_movie_delete(movie)
         st.markdown("**줄거리**")
         render_overview(movie)
-        render_movie_delete(movie)
     with video_col:
         trailer = get_api().get_trailer(movie["id"])
         if trailer:

@@ -299,7 +299,7 @@ def test_navigation_shows_add_page_only_for_admin(
         assert not app.exception
 
     assert seen == [
-        ["영화 목록", "영화 추가", "리뷰"],
-        ["영화 목록", "리뷰"],
-        ["영화 목록", "리뷰"],
+        ["영화 목록", "영화 추가", "리뷰", "내 영화"],
+        ["영화 목록", "리뷰", "내 영화"],
+        ["영화 목록", "리뷰", "내 영화"],
     ]

@@ -200,6 +200,15 @@ class CineMoodApi:
     def delete_movie(self, movie_id: int) -> None:
         self._request("DELETE", f"{API_PREFIX}/movies/{movie_id}")
 
+    def list_watchlist(self) -> list[Movie]:
+        return cast(list[Movie], self._request("GET", f"{API_PREFIX}/watchlist"))
+
+    def add_watchlist(self, movie_id: int) -> Movie:
+        return cast(Movie, self._request("PUT", f"{API_PREFIX}/watchlist/{movie_id}"))
+
+    def remove_watchlist(self, movie_id: int) -> None:
+        self._request("DELETE", f"{API_PREFIX}/watchlist/{movie_id}")
+
     def search_tmdb(self, query: str) -> list[TmdbItem]:
         return cast(
             list[TmdbItem],
