@@ -14,6 +14,63 @@ def test_검색_결과를_돌려준다(client: TestClient) -> None:
     assert response.json()[0]["tmdb_id"] == 496243
 
 
+def test_검색_결과에_등록_여부가_표시된다(admin_client: TestClient) -> None:
+    before = admin_client.get("/api/v1/tmdb/search", params={"q": "기생충"}).json()
+    assert before[0]["registered"] is False
+
+    admin_client.post("/api/v1/tmdb/import/496243")
+
+    after = admin_client.get("/api/v1/tmdb/search", params={"q": "기생충"}).json()
+    assert after[0]["registered"] is True
+    assert after[0]["movie_id"] is not None
+    assert before[0]["movie_id"] is None
+
+
+def test_직접_등록한_영화도_제목과_개봉일이_같으면_등록됨으로_본다(
+    admin_client: TestClient,
+) -> None:
+    admin_client.post("/api/v1/movies", json={"title": "기생충", "release_date": "2019-05-30"})
+
+    result = admin_client.get("/api/v1/tmdb/search", params={"q": "기생충"}).json()
+
+    assert result[0]["registered"] is True
+
+
+def test_장르별_둘러보기는_한_페이지씩_돌려준다(client: TestClient) -> None:
+    first = client.get("/api/v1/tmdb/discover", params={"genre": "액션"})
+    second = client.get("/api/v1/tmdb/discover", params={"genre": "액션", "page": 2})
+
+    assert first.status_code == 200
+    assert len(first.json()) == FakeCatalog.PAGE_SIZE
+    assert {item["tmdb_id"] for item in first.json()}.isdisjoint(
+        item["tmdb_id"] for item in second.json()
+    )
+    assert all(item["registered"] is False for item in first.json())
+
+
+def test_둘러보기에서_가져온_영화는_등록됨으로_표시된다(admin_client: TestClient) -> None:
+    items = admin_client.get("/api/v1/tmdb/discover", params={"genre": "액션"}).json()
+    assert admin_client.post(f"/api/v1/tmdb/import/{items[0]['tmdb_id']}").status_code == 201
+
+    again = admin_client.get("/api/v1/tmdb/discover", params={"genre": "액션"}).json()
+
+    assert [item["registered"] for item in again] == [True, False, False, False, False]
+
+
+def test_둘러보기는_장르_없이_종류로도_볼_수_있다(client: TestClient) -> None:
+    response = client.get("/api/v1/tmdb/discover", params={"category": "top_rated"})
+
+    assert response.status_code == 200
+    assert len(response.json()) == FakeCatalog.PAGE_SIZE
+
+
+def test_둘러보기는_잘못된_입력을_거절한다(client: TestClient) -> None:
+    assert client.get("/api/v1/tmdb/discover", params={"genre": "없는장르"}).status_code == 422
+    assert client.get("/api/v1/tmdb/discover", params={"page": 0}).status_code == 422
+    assert client.get("/api/v1/tmdb/discover", params={"page": 21}).status_code == 422
+    assert client.get("/api/v1/tmdb/discover", params={"category": "x"}).status_code == 422
+
+
 def test_가져오기하면_영화가_등록된다(admin_client: TestClient) -> None:
     response = admin_client.post("/api/v1/tmdb/import/496243")
     assert response.status_code == 201

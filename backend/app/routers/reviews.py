@@ -1,6 +1,8 @@
 """리뷰 API: 등록(감성분석 자동 실행), 전체·영화별 조회, 단건 조회, 수정(감성 재분석), 삭제."""
 
 import logging
+from collections.abc import Iterable
+from datetime import UTC, date, datetime, time, timedelta
 from typing import Annotated, Any, Literal
 
 from fastapi import APIRouter, HTTPException, Query, Response, status
@@ -8,16 +10,18 @@ from sqlalchemy import func
 from sqlmodel import Session, col, select
 
 from backend.app.db import SessionDep
-from backend.app.deps import CurrentUserDep, DuplicateGuardDep, SentimentDep
+from backend.app.deps import AdminUserDep, CurrentUserDep, DuplicateGuardDep, SentimentDep
 from backend.app.models import (
     Movie,
     Review,
     ReviewComment,
     ReviewCreate,
     ReviewRead,
+    ReviewRemoval,
     ReviewUpdate,
     SentimentResult,
 )
+from backend.app.services.hangul import title_matches
 from backend.app.services.sentiment import normalize_text
 
 logger = logging.getLogger(__name__)
@@ -25,8 +29,29 @@ logger = logging.getLogger(__name__)
 router = APIRouter(prefix="/reviews", tags=["reviews"])
 
 
-def to_review_read(review: Review, movie_title: str | None, comment_count: int = 0) -> ReviewRead:
-    """테이블 모델 → 응답 모델 변환 (감성 결과를 sentiment 객체로 묶는다)."""
+REMOVED_NOTICE = "신고로 삭제된 리뷰입니다."
+KST_OFFSET = timedelta(hours=9)
+
+
+def removed_review_ids(session: Session, review_ids: Iterable[int]) -> set[int]:
+    """주어진 리뷰 중 관리자가 신고 처리해 가린 리뷰의 id."""
+    ids = list(review_ids)
+    if not ids:
+        return set()
+    return set(
+        session.exec(
+            select(ReviewRemoval.review_id).where(col(ReviewRemoval.review_id).in_(ids))
+        ).all()
+    )
+
+
+def to_review_read(
+    review: Review, movie_title: str | None, comment_count: int = 0, removed: bool = False
+) -> ReviewRead:
+    """테이블 모델 → 응답 모델 변환 (감성 결과를 sentiment 객체로 묶는다).
+
+    가려진 리뷰는 내용을 안내 문구로 바꿔서 내보낸다 (원문이 응답에 나가지 않는다).
+    """
     assert review.id is not None
     return ReviewRead(
         id=review.id,
@@ -34,7 +59,7 @@ def to_review_read(review: Review, movie_title: str | None, comment_count: int =
         movie_id=review.movie_id,
         movie_title=movie_title,
         author_name=review.author_name,
-        content=review.content,
+        content=REMOVED_NOTICE if removed else review.content,
         sentiment=SentimentResult(
             label=review.sentiment_label,
             positive_prob=review.positive_prob,
@@ -42,7 +67,14 @@ def to_review_read(review: Review, movie_title: str | None, comment_count: int =
             model_version=review.model_version,
         ),
         created_at=review.created_at,
+        removed=removed,
     )
+
+
+def kst_day_range(day: date) -> tuple[datetime, datetime]:
+    """한국 시간 기준 하루를 DB에 저장된 UTC 시각 범위 [시작, 끝)로 바꾼다."""
+    start = datetime.combine(day, time.min) - KST_OFFSET
+    return start.replace(tzinfo=UTC), (start + timedelta(days=1)).replace(tzinfo=UTC)
 
 
 @router.post(
@@ -129,10 +161,13 @@ def count_comments(session: Session, review_id: int) -> int:
 @router.get(
     "",
     response_model=list[ReviewRead],
-    summary="리뷰 조회 (최신순·댓글순, 페이지)",
+    summary="리뷰 조회 (최신순·댓글순, 영화별·날짜별, 페이지)",
     description="기본은 최근 등록된 리뷰부터 10개입니다 (미션: 최근 리뷰 10개 표시). "
-    "movie_id로 한 영화의 리뷰만, sort=comments로 댓글 많은 순으로 볼 수 있고 "
-    "skip·limit으로 페이지를 넘깁니다. 조건에 맞는 전체 개수는 X-Total-Count 헤더에 담깁니다.",
+    "movie_id로 한 영화의 리뷰만, q로 제목(초성 가능)이 맞는 영화들의 리뷰만, "
+    "day로 그날(한국 시간) 쓴 리뷰만, "
+    "sort=comments로 댓글 많은 순으로 볼 수 있고 skip·limit으로 페이지를 넘깁니다. "
+    "조건에 맞는 전체 개수는 X-Total-Count 헤더에 담깁니다. "
+    "관리자가 신고 처리한 리뷰는 removed가 true이고 내용이 안내 문구로 바뀌어 나옵니다.",
 )
 def list_reviews(
     session: SessionDep,
@@ -140,6 +175,11 @@ def list_reviews(
     skip: Annotated[int, Query(ge=0)] = 0,
     limit: Annotated[int, Query(ge=1, le=100)] = 10,
     movie_id: Annotated[int | None, Query(description="이 영화의 리뷰만")] = None,
+    day: Annotated[date | None, Query(description="이 날짜(한국 시간)에 쓴 리뷰만")] = None,
+    q: Annotated[
+        str | None,
+        Query(max_length=50, description="영화 제목 검색어 (초성 가능, 예: ㄱㅅㅊ)"),
+    ] = None,
     sort: Annotated[
         Literal["latest", "comments"], Query(description="latest=최신순, comments=댓글 많은 순")
     ] = "latest",
@@ -155,12 +195,29 @@ def list_reviews(
     if movie_id is not None:
         statement = statement.where(Review.movie_id == movie_id)
         total_statement = total_statement.where(Review.movie_id == movie_id)
+    if q is not None and q.strip():
+        matching = [
+            movie_id
+            for movie_id, title in session.exec(select(Movie.id, Movie.title)).all()
+            if movie_id is not None and title_matches(q, title)
+        ]
+        in_movies = col(Review.movie_id).in_(matching)
+        statement = statement.where(in_movies)
+        total_statement = total_statement.where(in_movies)
+    if day is not None:
+        day_start, day_end = kst_day_range(day)
+        in_day = (col(Review.created_at) >= day_start) & (col(Review.created_at) < day_end)
+        statement = statement.where(in_day)
+        total_statement = total_statement.where(in_day)
     order: list[Any] = [col(Review.created_at).desc(), col(Review.id).desc()]
     if sort == "comments":
         order.insert(0, comment_count.desc())
     rows = session.exec(statement.order_by(*order).offset(skip).limit(limit)).all()
     response.headers["X-Total-Count"] = str(session.exec(total_statement).one())
-    return [to_review_read(review, title, count) for review, title, count in rows]
+    removed = removed_review_ids(session, (review.id for review, _, _ in rows if review.id))
+    return [
+        to_review_read(review, title, count, review.id in removed) for review, title, count in rows
+    ]
 
 
 @router.get(
@@ -174,7 +231,38 @@ def get_review(review_id: int, session: SessionDep) -> ReviewRead:
     if review is None:
         raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="리뷰를 찾을 수 없습니다")
     return to_review_read(
-        review, review.movie.title if review.movie else None, count_comments(session, review_id)
+        review,
+        review.movie.title if review.movie else None,
+        count_comments(session, review_id),
+        review_id in removed_review_ids(session, [review_id]),
+    )
+
+
+@router.post(
+    "/{review_id}/remove",
+    response_model=ReviewRead,
+    summary="리뷰 신고 처리 (관리자)",
+    description='관리자가 리뷰를 신고 처리해 가립니다. 리뷰는 "신고로 삭제된 리뷰입니다"로 '
+    "보이고 영화 평점 계산에서도 빠집니다. 이미 처리된 리뷰에 다시 요청해도 같은 결과입니다.",
+    responses={
+        401: {"description": "로그인 필요"},
+        403: {"description": "관리자 권한 필요"},
+        404: {"description": "리뷰 없음"},
+    },
+)
+def remove_review(review_id: int, session: SessionDep, admin: AdminUserDep) -> ReviewRead:
+    review = session.get(Review, review_id)
+    if review is None:
+        raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="리뷰를 찾을 수 없습니다")
+    if session.get(ReviewRemoval, review_id) is None:
+        session.add(ReviewRemoval(review_id=review_id, removed_by=admin.nickname))
+        session.commit()
+        logger.info("리뷰 신고 처리: id=%s by=%s", review_id, admin.nickname)
+    return to_review_read(
+        review,
+        review.movie.title if review.movie else None,
+        count_comments(session, review_id),
+        removed=True,
     )
 
 
@@ -188,6 +276,7 @@ def get_review(review_id: int, session: SessionDep) -> ReviewRead:
         401: {"description": "로그인 필요"},
         403: {"description": "다른 사람이 쓴 리뷰"},
         404: {"description": "리뷰 없음"},
+        409: {"description": "신고로 삭제된 리뷰는 수정할 수 없음"},
         503: {"description": "감성분석 모델이 바쁨 (Retry-After 헤더 참고)"},
     },
 )
@@ -204,6 +293,10 @@ def update_review(
     if review.author_name != user.nickname:
         raise HTTPException(
             status_code=status.HTTP_403_FORBIDDEN, detail="내가 쓴 리뷰만 수정할 수 있습니다"
+        )
+    if session.get(ReviewRemoval, review_id) is not None:
+        raise HTTPException(
+            status_code=status.HTTP_409_CONFLICT, detail="신고로 삭제된 리뷰는 수정할 수 없습니다"
         )
     result = sentiment.predict(payload.content)
     review.content = payload.content
