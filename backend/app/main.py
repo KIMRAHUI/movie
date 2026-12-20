@@ -14,7 +14,7 @@ from backend.app.db import build_engine, create_db_and_tables
 from backend.app.logging_config import setup_logging
 from backend.app.routers import auth, comments, genres, movies, reviews, tmdb
 from backend.app.routers import sentiment as sentiment_api  # 파라미터 이름 sentiment와 충돌 방지
-from backend.app.seed import seed_demo_data
+from backend.app.seed import seed_admin_user, seed_demo_data
 from backend.app.services.guard import (
     BusyError,
     Clock,
@@ -58,15 +58,16 @@ async def lifespan(app: FastAPI) -> AsyncIterator[None]:
             get_settings().sentiment_model_dir,
             app.state.inference_limiter,
         )
-    if app.state.seed_demo:
-        with Session(app.state.engine) as session:
-            seed_demo_data(session, app.state.sentiment)
-    own_client: TmdbClient | None = None
     settings = get_settings()
+    with Session(app.state.engine) as session:
+        if app.state.seed_demo:
+            seed_demo_data(session, app.state.sentiment)
+        seed_admin_user(session, settings)
+    own_client: TmdbClient | None = None
     if app.state.tmdb is None and settings.tmdb_api_key:  # 키가 있을 때만 실제 클라이언트 생성
         own_client = TmdbClient(settings.tmdb_api_key)
         app.state.tmdb = own_client
-    if get_settings().secret_key == DEFAULT_SECRET_KEY:
+    if settings.secret_key == DEFAULT_SECRET_KEY:
         logger.warning("SECRET_KEY가 기본값입니다. 배포할 때는 환경 변수로 바꾸세요")
     logger.info("CineMood API 시작")
     yield

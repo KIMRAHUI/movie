@@ -23,17 +23,21 @@ auth.restore_login()
 auth.render_sidebar()
 auth.apply_cookie_op()
 
-navigation = st.navigation(
-    [
-        st.Page(
-            movie_list.render,
-            title="영화 목록",
-            icon=":material/movie:",
-            url_path="movies",
-            default=True,
-        ),
-        st.Page(movie_add.render, title="영화 추가", icon=":material/add_circle:", url_path="add"),
-        st.Page(reviews.render, title="리뷰", icon=":material/rate_review:", url_path="reviews"),
-    ]
+pages = [
+    st.Page(
+        movie_list.render,
+        title="영화 목록",
+        icon=":material/movie:",
+        url_path="movies",
+        default=True,
+    ),
+]
+if auth.is_admin():
+    pages.append(
+        st.Page(movie_add.render, title="영화 추가", icon=":material/add_circle:", url_path="add")
+    )
+pages.append(
+    st.Page(reviews.render, title="리뷰", icon=":material/rate_review:", url_path="reviews")
 )
+navigation = st.navigation(pages)
 navigation.run()

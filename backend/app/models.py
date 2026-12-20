@@ -359,6 +359,7 @@ class LoginRequest(SQLModel):
 class UserRead(SQLModel):
     id: int
     nickname: str
+    is_admin: bool = False
 
 
 class TokenRead(SQLModel):

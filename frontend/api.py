@@ -62,6 +62,7 @@ class Review(TypedDict):
 class User(TypedDict):
     id: int
     nickname: str
+    is_admin: bool
 
 
 class AuthResult(TypedDict):
@@ -180,6 +181,9 @@ class CineMoodApi:
 
     def create_movie(self, payload: dict[str, Any]) -> Movie:
         return cast(Movie, self._request("POST", f"{API_PREFIX}/movies", json=payload))
+
+    def delete_movie(self, movie_id: int) -> None:
+        self._request("DELETE", f"{API_PREFIX}/movies/{movie_id}")
 
     def search_tmdb(self, query: str) -> list[TmdbItem]:
         return cast(

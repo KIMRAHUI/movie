@@ -472,6 +472,30 @@ def render_similar(movie_id: int) -> None:
                 )
 
 
+def delete_movie(movie_id: int) -> None:
+    if run_action("영화 삭제", lambda: get_api().delete_movie(movie_id)):
+        st.toast("영화를 삭제했어요.", icon=":material/delete:")
+        close_detail()
+        close_popovers()
+        st.rerun()
+
+
+def render_movie_delete(movie: Movie) -> None:
+    """관리자에게만 보이는 영화 삭제 버튼. 리뷰와 댓글도 함께 지워지므로 한 번 더 확인한다."""
+    if not auth.is_admin():
+        return
+    with st.popover(
+        "영화 삭제",
+        icon=":material/delete:",
+        type="tertiary",
+        key=popover_key("movie_del_pop", movie["id"]),
+    ):
+        st.caption("이 영화를 삭제할까요? 달린 리뷰와 댓글도 함께 삭제돼요.")
+        confirmed = st.button("삭제하기", key=f"movie_del_{movie['id']}", type="primary")
+    if confirmed:
+        delete_movie(movie["id"])
+
+
 def render_info(movie: Movie) -> None:
     """왼쪽: 포스터, 제목, 연도·감독, 뱃지, 줄거리. 오른쪽: 포스터와 같은 높이의 예고편."""
     poster_col, video_col = st.columns([2, 5], gap="large")
@@ -482,6 +506,7 @@ def render_info(movie: Movie) -> None:
         render_badges(movie)
         st.markdown("**줄거리**")
         render_overview(movie)
+        render_movie_delete(movie)
     with video_col:
         trailer = get_api().get_trailer(movie["id"])
         if trailer:

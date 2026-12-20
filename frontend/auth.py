@@ -16,6 +16,7 @@ from frontend.session import get_api
 
 COOKIE_NAME = "cinemood_token"
 USER_KEY = "auth_user"
+IS_ADMIN_KEY = "is_admin"
 RESTORED_KEY = "auth_restored"
 COOKIE_OP_KEY = "auth_cookie_op"
 TOKEN_PATTERN = re.compile(r"[A-Za-z0-9._-]+")  # JWT에 쓰는 글자만 (스크립트에 넣어도 안전)
@@ -26,15 +27,25 @@ def current_user() -> User | None:
     return cast("User | None", st.session_state.get(USER_KEY))
 
 
+def is_admin() -> bool:
+    """현재 로그인한 사용자가 관리자인지 돌려준다."""
+    user = current_user()
+    if user is None:
+        return False
+    return bool(st.session_state.get(IS_ADMIN_KEY, user.get("is_admin", False)))
+
+
 def sign_in(result: AuthResult) -> None:
     get_api().token = result["access_token"]
     st.session_state[USER_KEY] = result["user"]
+    st.session_state[IS_ADMIN_KEY] = bool(result["user"].get("is_admin", False))
     st.session_state[COOKIE_OP_KEY] = ("set", result["access_token"])
 
 
 def sign_out() -> None:
     get_api().token = None
     st.session_state.pop(USER_KEY, None)
+    st.session_state.pop(IS_ADMIN_KEY, None)
     st.session_state[COOKIE_OP_KEY] = ("clear", "")
 
 
@@ -79,6 +90,7 @@ def restore_login() -> None:
         st.session_state[COOKIE_OP_KEY] = ("clear", "")
         return
     st.session_state[USER_KEY] = user
+    st.session_state[IS_ADMIN_KEY] = bool(user.get("is_admin", False))
 
 
 def cookie_script(operation: str, token: str) -> str | None:

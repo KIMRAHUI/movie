@@ -11,9 +11,11 @@ from datetime import timedelta
 from sqlalchemy import func
 from sqlmodel import Session, select
 
-from backend.app.models import Movie, Review, utcnow
+from backend.app.config import Settings
+from backend.app.models import Movie, Review, User, utcnow
 from backend.app.routers.movies import get_or_create_genres
 from backend.app.seed_data import SEED_MOVIES
+from backend.app.services.auth import hash_password
 from backend.app.services.sentiment import SentimentAnalyzer
 
 logger = logging.getLogger(__name__)
@@ -60,4 +62,18 @@ def seed_demo_data(session: Session, analyzer: SentimentAnalyzer) -> bool:
             review_count += 1
     session.commit()
     logger.info("시드 데이터 입력: 영화 %d편, 리뷰 %d개", len(SEED_MOVIES), review_count)
+    return True
+
+
+def seed_admin_user(session: Session, settings: Settings) -> bool:
+    """환경 변수에 관리자 닉네임·비밀번호가 모두 있고 아직 계정이 없으면 첫 관리자 계정을 만든다."""
+    if not settings.admin_nicknames or not settings.admin_password:
+        return False
+    nickname = settings.admin_nicknames[0]
+    existing = session.exec(select(User.id).where(User.nickname == nickname)).first()
+    if existing is not None:
+        return False
+    session.add(User(nickname=nickname, password_hash=hash_password(settings.admin_password)))
+    session.commit()
+    logger.info("관리자 계정 시드 생성: nickname=%s", nickname)
     return True

@@ -2,8 +2,10 @@
 
 from functools import lru_cache
 from pathlib import Path
+from typing import Annotated, Any
 
-from pydantic_settings import BaseSettings, SettingsConfigDict
+from pydantic import Field, field_validator
+from pydantic_settings import BaseSettings, NoDecode, SettingsConfigDict
 
 BACKEND_DIR = Path(__file__).resolve().parent.parent
 DEFAULT_SECRET_KEY = "dev-only-secret-key-change-me-in-production"
@@ -29,7 +31,23 @@ class Settings(BaseSettings):
         DEFAULT_SECRET_KEY  # 로그인 토큰 서명 키. 배포에서는 SECRET_KEY 환경 변수로 바꾼다
     )
     token_expire_hours: int = 12  # 로그인 토큰 유효 시간
+    admin_nicknames: Annotated[list[str], NoDecode] = Field(
+        default_factory=list
+    )  # 관리자 닉네임 목록(쉼표 구분)
+    admin_password: str | None = None  # 시작 시 첫 번째 관리자 계정 시드에 쓰는 비밀번호
     sentiment_model_dir: Path = BACKEND_DIR / "models" / "koelectra-nsmc"
+
+    @field_validator("admin_nicknames", mode="before")
+    @classmethod
+    def _parse_admin_nicknames(cls, value: Any) -> list[str]:
+        """쉼표로 구분된 환경 변수 문자열을 닉네임 목록으로 바꾼다."""
+        if value is None or value == "":
+            return []
+        if isinstance(value, str):
+            return [name.strip() for name in value.split(",") if name.strip()]
+        if isinstance(value, list):
+            return [str(name).strip() for name in value if str(name).strip()]
+        raise ValueError("admin_nicknames는 문자열 또는 문자열 목록이어야 합니다")
 
 
 @lru_cache
