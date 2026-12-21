@@ -43,10 +43,8 @@ def keep_client_id() -> None:
 
 
 def show_backend_status() -> None:
-    """사이드바에 백엔드 연결 상태와 감성 모델 버전을 보여 준다."""
+    """백엔드에 연결할 수 없으면 사이드바에 알린다. 연결되면 아무것도 보여 주지 않는다."""
     try:
-        health = get_api().health()
+        get_api().health()
     except ApiError as exc:
         st.sidebar.error(str(exc))
-        return
-    st.sidebar.caption(f"백엔드 연결됨 · 모델 {health.get('model_version') or '로딩 전'}")

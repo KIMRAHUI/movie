@@ -335,3 +335,11 @@ def test_logout_closes_detail_and_returns_to_movie_list(
     assert "movie" not in app.query_params
     assert not any(button.key == "detail_back" for button in app.button)
     assert "auth_user" not in app.session_state
+
+
+def test_backend_status_shows_nothing_when_connected(api: CineMoodApi) -> None:
+    app = run_page("from frontend import session\nsession.show_backend_status()", api)
+
+    assert not app.exception
+    assert len(app.sidebar.caption) == 0
+    assert len(app.sidebar.error) == 0

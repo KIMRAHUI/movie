@@ -35,7 +35,7 @@ class Settings(BaseSettings):
         default_factory=list
     )  # 관리자 닉네임 목록(쉼표 구분)
     admin_password: str | None = None  # 시작 시 첫 번째 관리자 계정 시드에 쓰는 비밀번호
-    sentiment_model_dir: Path = BACKEND_DIR / "models" / "koelectra-nsmc"
+    sentiment_model_dir: Path = BACKEND_DIR / "models" / "koelectra-3class"
 
     @field_validator("admin_nicknames", mode="before")
     @classmethod
