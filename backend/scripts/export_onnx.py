@@ -4,8 +4,14 @@
 올리므로 torch/transformers가 필요 없다.
 
     uv run --group export python -m backend.scripts.export_onnx
+    uv run --group export python -m backend.scripts.export_onnx \\
+        --model model_3class --out backend/models/koelectra-3class
+
+--model에는 Hugging Face 모델 이름이나 train_3class.py가 저장한 폴더를,
+--out에는 결과를 둘 폴더를 준다.
 """
 
+import argparse
 import logging
 from pathlib import Path
 
@@ -94,17 +100,23 @@ def size_mb(path: Path) -> float:
 def main() -> None:
     from transformers import AutoModelForSequenceClassification, AutoTokenizer
 
+    parser = argparse.ArgumentParser(description="감성 모델을 ONNX int8로 변환한다")
+    parser.add_argument("--model", default=MODEL_ID, help="모델 이름 또는 저장된 폴더")
+    parser.add_argument("--out", type=Path, default=OUT_DIR, help="결과를 저장할 폴더")
+    args = parser.parse_args()
+    out_dir: Path = args.out
+
     logging.basicConfig(level=logging.INFO, format="%(asctime)s | %(levelname)s | %(message)s")
-    logger.info("모델 로딩: %s", MODEL_ID)
-    tokenizer = AutoTokenizer.from_pretrained(MODEL_ID)
-    model = AutoModelForSequenceClassification.from_pretrained(MODEL_ID).eval()
+    logger.info("모델 로딩: %s", args.model)
+    tokenizer = AutoTokenizer.from_pretrained(args.model)
+    model = AutoModelForSequenceClassification.from_pretrained(args.model).eval()
     logger.info("라벨 매핑: %s", model.config.id2label)
 
-    OUT_DIR.mkdir(parents=True, exist_ok=True)
-    tokenizer.save_pretrained(OUT_DIR)  # tokenizer.json 포함
+    out_dir.mkdir(parents=True, exist_ok=True)
+    tokenizer.save_pretrained(out_dir)  # tokenizer.json 포함
 
-    fp32_path = OUT_DIR / "model.fp32.onnx"
-    int8_path = OUT_DIR / "model.int8.onnx"
+    fp32_path = out_dir / "model.fp32.onnx"
+    int8_path = out_dir / "model.int8.onnx"
     export_fp32(model, fp32_path, model.config.vocab_size)
     quantize_int8(fp32_path, int8_path)
     logger.info("크기: fp32 %.1f MB -> int8 %.1f MB", size_mb(fp32_path), size_mb(int8_path))
@@ -123,7 +135,7 @@ def main() -> None:
             bool((out.argmax(axis=1) == ref.argmax(axis=1)).all()),
         )
     logger.info("예측(PyTorch): %s", ref.argmax(axis=1).tolist())
-    logger.info("완료: %s", OUT_DIR.resolve())
+    logger.info("완료: %s", out_dir.resolve())
 
 
 if __name__ == "__main__":

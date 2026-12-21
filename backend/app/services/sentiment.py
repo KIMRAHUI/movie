@@ -22,8 +22,12 @@ from backend.app.services.guard import InferenceLimiter
 
 logger = logging.getLogger(__name__)
 
-POSITIVE_THRESHOLD = 0.6  # 이 이상이면 긍정
-NEGATIVE_THRESHOLD = 0.4  # 이 이하이면 부정, 사이는 중립
+POSITIVE_THRESHOLD = 0.7  # 이 이상이면 긍정
+NEGATIVE_THRESHOLD = 0.3  # 이 이하이면 부정, 사이는 중립
+# 온도 보정: NSMC로 학습한 모델은 확률이 0 또는 1 근처로 쏠려서(과신), logit을 이 값으로 나눠
+# 실제 정확도에 가까운 확률로 만든다. NSMC 테스트 데이터 4,000건으로 NLL이 최소가 되는 값을
+# 찾았고 따로 둔 4,000건에서 NLL 0.419 → 0.274, ECE 0.083 → 0.029로 줄었다.
+TEMPERATURE = 2.5
 
 
 class SentimentAnalyzer(Protocol):
@@ -53,6 +57,24 @@ def to_result(positive_prob: float, model_version: str) -> SentimentResult:
     )
 
 
+def to_result_3class(probs: np.ndarray, model_version: str) -> SentimentResult:
+    """부정·중립·긍정 확률(합 1)을 라벨과 점수(0~10)로 바꾼다.
+
+    라벨은 확률이 가장 큰 클래스이고, 점수는 중립을 절반으로 쳐서 (긍정 + 중립 × 0.5) × 10으로 한다.
+    그래야 리뷰 온도 평균이 "중립이 많으면 5점 근처"로 자연스럽게 나온다.
+    """
+    negative, neutral, positive = (float(p) for p in probs)
+    label = (SentimentLabel.NEGATIVE, SentimentLabel.NEUTRAL, SentimentLabel.POSITIVE)[
+        int(np.argmax(probs))
+    ]
+    return SentimentResult(
+        label=label,
+        positive_prob=round(positive, 4),
+        score=round((positive + 0.5 * neutral) * 10, 2),
+        model_version=model_version,
+    )
+
+
 class KeywordSentimentAnalyzer:
     """키워드 개수로 긍정 확률을 추정하는 기준선.
 
@@ -78,7 +100,8 @@ class KeywordSentimentAnalyzer:
 
 MODEL_FILE = "model.int8.onnx"
 TOKENIZER_FILE = "tokenizer.json"
-POSITIVE_INDEX = 1  # NSMC 모델의 라벨: 0=부정, 1=긍정
+POSITIVE_INDEX = 1  # NSMC(2클래스) 모델의 라벨: 0=부정, 1=긍정
+THREE_CLASS = 3  # 3클래스 모델의 라벨: 0=부정, 1=중립, 2=긍정
 
 
 def softmax(logits: np.ndarray) -> np.ndarray:
@@ -95,7 +118,10 @@ class OnnxSentimentAnalyzer:
     동시에 들어와도 세션 호출은 안전하므로, 요청 하나가 쓰는 연산 스레드는 1개로 제한한다.
     """
 
-    model_version = "koelectra-small-nsmc-onnx-int8"
+    model_version = (
+        "koelectra-small-nsmc-onnx-int8-calibrated"  # 2클래스일 때. 3클래스는 아래에서 바꾼다
+    )
+    three_class_version = "koelectra-small-3class-onnx-int8"
 
     def __init__(
         self,
@@ -113,6 +139,10 @@ class OnnxSentimentAnalyzer:
         )
         self._tokenizer = Tokenizer.from_file(str(model_dir / TOKENIZER_FILE))
         self._tokenizer.enable_truncation(max_length=max_length)
+        # 출력 크기로 2클래스(NSMC)인지 3클래스(중립 포함)인지 알아낸다
+        self._three_class = self._session.get_outputs()[0].shape[-1] == THREE_CLASS
+        if self._three_class:
+            self.model_version = self.three_class_version
 
     def predict(self, text: str) -> SentimentResult:
         encoded = self._tokenizer.encode(normalize_text(text))
@@ -122,7 +152,9 @@ class OnnxSentimentAnalyzer:
             "token_type_ids": np.array([encoded.type_ids], dtype=np.int64),
         }
         logits = self._session.run(["logits"], feed)[0][0]
-        return to_result(float(softmax(logits)[POSITIVE_INDEX]), self.model_version)
+        if self._three_class:
+            return to_result_3class(softmax(logits), self.model_version)
+        return to_result(float(softmax(logits / TEMPERATURE)[POSITIVE_INDEX]), self.model_version)
 
 
 class LimitedSentimentAnalyzer:

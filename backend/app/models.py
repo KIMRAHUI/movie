@@ -258,7 +258,7 @@ class GenreRead(SQLModel):
 class SentimentResult(SQLModel):
     label: SentimentLabel
     positive_prob: float = Field(description="긍정 확률 (0~1)")
-    score: float = Field(description="감성 점수 = 긍정 확률 × 10")
+    score: float = Field(description="감성 점수 0~10 = (긍정 확률 + 중립 확률 × 0.5) × 10")
     model_version: str
 
 
