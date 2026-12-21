@@ -11,6 +11,7 @@ from frontend import auth
 from frontend.api import ApiError, Movie, Review
 from frontend.format import SENTIMENT_LABELS, escape_markdown, format_datetime, format_sentiment
 from frontend.session import get_api
+from frontend.views.search_input import search_input
 
 MIN_CONTENT_LENGTH = 5  # 백엔드 검증과 같은 값
 LATEST_LIMIT = 10
@@ -43,8 +44,16 @@ def render_form(movies: list[Movie]) -> None:
         )
         submitted = st.form_submit_button("리뷰 등록", type="primary")
 
+    # 결과 자리를 폼 바로 아래에 항상 만들어 둔다. 결과가 생겼다 사라지면서 아래 요소가
+    # 한 칸씩 밀리면, 화면을 다시 그리는 동안 옛 폼이 새 폼 밑에 흐릿하게 남아 보인다.
+    result_slot = st.container()
     if not submitted:
         return
+    with result_slot:
+        submit_review(movie, content)
+
+
+def submit_review(movie: Movie | None, content: str) -> None:
     if movie is None:
         st.error("영화를 선택해 주세요.")
         return
@@ -112,13 +121,14 @@ def reset_shown() -> None:
 
 def render_filters(movies: list[Movie]) -> tuple[int | None, date | None, str]:
     query_col, movie_col, day_col = st.columns([3, 3, 2])
-    query = query_col.text_input(
-        "영화 제목 검색",
-        key=FILTER_QUERY_KEY,
-        placeholder="제목 또는 초성 (예: ㄱㅅㅊ)",
-        max_chars=50,
-        on_change=reset_shown,
-    )
+    with query_col:
+        query = search_input(
+            "영화 제목 검색",
+            key=FILTER_QUERY_KEY,
+            placeholder="제목 또는 초성 (예: ㄱㅅㅊ)",
+            max_chars=50,
+            on_change=reset_shown,
+        )
     movie = movie_col.selectbox(
         "영화 선택",
         [None, *movies],

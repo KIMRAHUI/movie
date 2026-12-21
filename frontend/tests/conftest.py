@@ -1,9 +1,11 @@
 """화면 테스트 공용 픽스처. 진짜 백엔드(메모리 DB + 가짜 모델·TMDB)를 TestClient로 연결한다."""
 
 from collections.abc import Callable, Iterator
+from typing import Any
 
 import httpx
 import pytest
+import streamlit as st
 from fastapi.testclient import TestClient
 from streamlit.testing.v1 import AppTest
 
@@ -13,6 +15,7 @@ from backend.app.main import create_app
 from backend.app.services.sentiment import CachedSentimentAnalyzer
 from backend.tests.conftest import FakeCatalog, FakeSentimentAnalyzer
 from frontend.api import ApiError, CineMoodApi
+from frontend.views import search_input as search_input_module
 
 PASSWORD = "pass1234"
 DEFAULT_NICKNAME = "테스터"
@@ -28,6 +31,22 @@ def admin_settings(monkeypatch: pytest.MonkeyPatch) -> Iterator[None]:
     get_settings.cache_clear()
     yield
     get_settings.cache_clear()
+
+
+@pytest.fixture(autouse=True)
+def fake_keyup_in_apptest(monkeypatch: pytest.MonkeyPatch) -> None:
+    """AppTest는 커스텀 컴포넌트(st_keyup)를 못 다루므로 테스트에서는 st.text_input으로 바꾼다."""
+
+    def as_text_input(
+        label: str,
+        *,
+        debounce: int | None = None,
+        **kwargs: Any,
+    ) -> str:
+        _ = debounce
+        return str(st.text_input(label, **kwargs))
+
+    monkeypatch.setattr(search_input_module, "st_keyup", as_text_input)
 
 
 @pytest.fixture

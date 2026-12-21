@@ -78,6 +78,18 @@ def test_search_switches_to_grid_with_matches_only(
     assert any("총 1편" in caption.value for caption in app.caption)
 
 
+def test_search_supports_chosung_on_movie_list(admin_api: CineMoodApi, api: CineMoodApi) -> None:
+    add_reviewed_movie(admin_api, "카터", ["액션"], reviews=1)
+    add_reviewed_movie(admin_api, "기생충", ["드라마"], reviews=1)
+    app = run_page(LIST_PAGE, api)
+
+    app.text_input(key="list_query").input("ㅋㅌ")
+    app.run()
+
+    titles = [md.value for md in app.markdown if md.value.startswith("**")]
+    assert titles == ["**카터**"]
+
+
 def test_all_view_sorts_by_popularity(admin_api: CineMoodApi, api: CineMoodApi) -> None:
     add_reviewed_movie(admin_api, "조용한 영화", ["드라마"], reviews=1)
     add_reviewed_movie(admin_api, "인기 영화", ["드라마"], reviews=3)
@@ -303,3 +315,23 @@ def test_navigation_shows_add_page_only_for_admin(
         ["영화 목록", "리뷰", "내 영화"],
         ["영화 목록", "리뷰", "내 영화"],
     ]
+
+
+def test_logout_closes_detail_and_returns_to_movie_list(
+    admin_api: CineMoodApi, api: CineMoodApi
+) -> None:
+    movie_id = add_reviewed_movie(admin_api, "기생충", ["드라마"], reviews=1)
+    app = AppTest.from_file("../app.py")
+    attach(app, api)
+    app.query_params["movie"] = str(movie_id)  # 상세 화면을 연 상태
+    app.run()
+    assert not app.exception
+    assert any(button.key == "detail_back" for button in app.button)
+
+    app.button(key="logout").click()
+    app.run()
+
+    assert not app.exception
+    assert "movie" not in app.query_params
+    assert not any(button.key == "detail_back" for button in app.button)
+    assert "auth_user" not in app.session_state

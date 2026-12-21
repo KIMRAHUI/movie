@@ -144,3 +144,22 @@ def test_영화_등록과_삭제는_관리자만_할_수_있다(
 
     # 관리자는 삭제 가능
     assert client.delete(f"{MOVIES}/{movie_id}", headers=admin_headers).status_code == 204
+
+
+def test_list_movies_supports_chosung_search(admin_client: TestClient) -> None:
+    admin_client.post(MOVIES, json=movie_payload(title="콘스탄틴", release_date="2005-02-08"))
+    admin_client.post(MOVIES, json=movie_payload(title="킹콩", release_date="2005-12-14"))
+    admin_client.post(MOVIES, json=movie_payload(title="기생충", release_date="2019-05-30"))
+    admin_client.post(MOVIES, json=movie_payload(title="코코", release_date="2018-01-11"))
+    admin_client.post(MOVIES, json=movie_payload(title="카터", release_date="2022-08-05"))
+
+    by_k = [m["title"] for m in admin_client.get(MOVIES, params={"q": "ㅋ"}).json()]
+    by_kt = [m["title"] for m in admin_client.get(MOVIES, params={"q": "ㅋㅌ"}).json()]
+    by_partial = [m["title"] for m in admin_client.get(MOVIES, params={"q": "콘스탄"}).json()]
+    no_match = admin_client.get(MOVIES, params={"q": "ㅎㅎㅎ"}).json()
+
+    assert set(by_k) == {"콘스탄틴", "킹콩", "코코", "카터"}
+    assert "기생충" not in by_k
+    assert by_kt == ["카터"]
+    assert by_partial == ["콘스탄틴"]
+    assert no_match == []

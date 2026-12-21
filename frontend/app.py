@@ -41,4 +41,8 @@ pages.append(
 )
 pages.append(st.Page(my_page.render, title="내 영화", icon=":material/bookmark:", url_path="my"))
 navigation = st.navigation(pages)
+if auth.take_logout_redirect():
+    # 로그아웃하면 보던 페이지(상세 화면 포함)를 떠나 영화 목록 첫 화면으로 간다
+    st.query_params.clear()
+    st.switch_page(pages[0])
 navigation.run()

@@ -107,6 +107,7 @@ def test_login_then_logout(make_api: ApiFactory, anonymous_api: CineMoodApi) -> 
     assert auth.USER_KEY not in app.session_state
     assert anonymous_api.token is None
     assert [tab.label for tab in app.tabs] == ["로그인", "회원가입"]
+    assert app.session_state[auth.LOGOUT_REDIRECT_KEY]  # 영화 목록으로 보내라는 표시
 
 
 def test_refresh_restores_login_from_cookie(
