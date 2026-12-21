@@ -24,6 +24,7 @@ from backend.app.models import (
     TrailerRead,
 )
 from backend.app.routers.reviews import removed_review_ids, to_review_read
+from backend.app.services.hangul import title_matches
 from backend.app.services.similarity import MovieFeatures, rank_similar
 from backend.app.services.tmdb import MovieCatalog, TmdbError
 
@@ -130,7 +131,7 @@ def create_movie(payload: MovieCreate, session: SessionDep) -> MovieRead:
 )
 def list_movies(
     session: SessionDep,
-    q: Annotated[str | None, Query(description="제목 검색어 (부분 일치)")] = None,
+    q: Annotated[str | None, Query(description="제목 검색어 (초성 가능)")] = None,
     genre: Annotated[str | None, Query(description="장르 이름 (정확히 일치)")] = None,
     sort: Annotated[
         Literal["latest", "rating", "popular"], Query(description="정렬 기준")
@@ -139,8 +140,13 @@ def list_movies(
     limit: Annotated[int, Query(ge=1, le=100)] = 50,
 ) -> list[MovieRead]:
     stmt = select(Movie)
-    if q:
-        stmt = stmt.where(col(Movie.title).contains(q))
+    if q and q.strip():
+        matching = [
+            movie_id
+            for movie_id, title in session.exec(select(Movie.id, Movie.title)).all()
+            if movie_id is not None and title_matches(q, title)
+        ]
+        stmt = stmt.where(col(Movie.id).in_(matching))
     if genre:
         stmt = stmt.join(MovieGenreLink).join(Genre).where(Genre.name == genre)
     movies = list(

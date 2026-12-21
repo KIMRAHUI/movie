@@ -1013,6 +1013,7 @@ dependencies = [
     { name = "pyjwt" },
     { name = "sqlmodel" },
     { name = "streamlit" },
+    { name = "streamlit-keyup" },
     { name = "tokenizers" },
     { name = "uvicorn", extra = ["standard"] },
 ]
@@ -1044,6 +1045,7 @@ requires-dist = [
     { name = "pyjwt", specifier = ">=2.10.1" },
     { name = "sqlmodel", specifier = ">=0.0.51" },
     { name = "streamlit", specifier = ">=1.68.0" },
+    { name = "streamlit-keyup", specifier = ">=1.0.0" },
     { name = "tokenizers", specifier = ">=0.22,<0.24" },
     { name = "uvicorn", extras = ["standard"], specifier = ">=0.58.0" },
 ]
@@ -2511,6 +2513,18 @@ dependencies = [
 sdist = { url = "https://files.pythonhosted.org/packages/5d/22/8cc62ee6acedc71fde1cbfcbfc63af8a56909f0a4e651b2866e242b1a202/streamlit-1.68.0.tar.gz", hash = "sha256:c8801d954f35dc7428bfa6caf19f341b90e0646862da6bfd12e94144f0b2ba59", size = 10856346, upload-time = "2026-12-01T21:32:25.865Z" }
 wheels = [
     { url = "https://files.pythonhosted.org/packages/d0/65/14b7bc96713115044de2728cc07534365f1eba880de20f6f9fa0f1869110/streamlit-1.68.0-py3-none-any.whl", hash = "sha256:b2948b95574fcd2b70471b81d2fbade50ee1a5b56aefb914516940207b775381", size = 11437170, upload-time = "2026-12-01T21:32:22.902Z" },
+]
+
+[[package]]
+name = "streamlit-keyup"
+version = "1.0.0"
+source = { registry = "https://pypi.org/simple" }
+dependencies = [
+    { name = "streamlit" },
+]
+sdist = { url = "https://files.pythonhosted.org/packages/78/ae/4421ee93439fb9f6a9dab2e8b4851713629c26092e2585d1d66d5ca5798e/streamlit_keyup-1.0.0.tar.gz", hash = "sha256:1ebda9aa4c715357b6a7abeb7328bcddde1175b905b88035cc4192df6c9ca535", size = 6875, upload-time = "2026-08-19T12:54:24.098Z" }
+wheels = [
+    { url = "https://files.pythonhosted.org/packages/75/a7/a3be6f2ecd236a6417fffd95c879787c4f90da4924b914f49fe25af93612/streamlit_keyup-1.0.0-py3-none-any.whl", hash = "sha256:1a01fe6ec17f51cab6f95843249a0cf2fab7e8cfb79fdab3ca761f8b83c24291", size = 7190, upload-time = "2026-08-19T12:54:23.176Z" },
 ]
 
 [[package]]

@@ -12,6 +12,7 @@ from frontend.placeholder import POSTER_PLACEHOLDER
 from frontend.session import get_api
 from frontend.styles import CARD_CSS
 from frontend.views import movie_detail
+from frontend.views.search_input import search_input
 
 GRID_COLUMNS = 4
 ROW_SIZE = 20  # 한 줄에 담을 영화 수. 화면보다 많으면 옆으로 스크롤한다
@@ -137,9 +138,13 @@ def render() -> None:
         key="list_mode",
         label_visibility="collapsed",
     )
-    query = search_col.text_input(
-        "제목 검색", key="list_query", placeholder="제목으로 찾기", label_visibility="collapsed"
-    ).strip()
+    with search_col:
+        query = search_input(
+            "제목 검색",
+            key="list_query",
+            placeholder="제목 또는 초성 (예: ㅋㅌ)",
+            label_visibility="collapsed",
+        ).strip()
 
     try:
         if query or mode == MODE_ALL:

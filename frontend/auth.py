@@ -19,6 +19,7 @@ USER_KEY = "auth_user"
 IS_ADMIN_KEY = "is_admin"
 RESTORED_KEY = "auth_restored"
 COOKIE_OP_KEY = "auth_cookie_op"
+LOGOUT_REDIRECT_KEY = "auth_logout_redirect"
 TOKEN_PATTERN = re.compile(r"[A-Za-z0-9._-]+")  # JWT에 쓰는 글자만 (스크립트에 넣어도 안전)
 EXPIRED_MESSAGE = "로그인이 만료되었어요. 다시 로그인해 주세요."
 
@@ -47,6 +48,11 @@ def sign_out() -> None:
     st.session_state.pop(USER_KEY, None)
     st.session_state.pop(IS_ADMIN_KEY, None)
     st.session_state[COOKIE_OP_KEY] = ("clear", "")
+
+
+def take_logout_redirect() -> bool:
+    """로그아웃 직후 한 번만 True. 그때 화면을 영화 목록으로 돌려보낸다."""
+    return bool(st.session_state.pop(LOGOUT_REDIRECT_KEY, False))
 
 
 def error_text(exc: ApiError) -> str:
@@ -175,4 +181,5 @@ def render_sidebar() -> None:
         st.markdown(f":material/person: **{user['nickname']}** 님")
         if st.button("로그아웃", key="logout", icon=":material/logout:", width="stretch"):
             sign_out()
+            st.session_state[LOGOUT_REDIRECT_KEY] = True
             st.rerun()
